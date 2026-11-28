@@ -7,10 +7,14 @@ const data = ref(loadTrip())
 const members = computed(() => data.value.trip.members)
 const expenses = computed(() => data.value.trip.expenses)
 const trip = computed(() => data.value.trip)
+let cloudWriter = null
+let localData = null
+const clone = value => JSON.parse(JSON.stringify(value))
 const valid = value => Number.isFinite(value) && value > 0
 function persist() {
   data.value.trip.updatedAt = new Date().toISOString()
-  saveTrip(data.value)
+  if (cloudWriter) cloudWriter(clone(data.value))
+  else saveTrip(data.value)
 }
 export function useTrip() {
   function addMember(name) {
@@ -54,7 +58,25 @@ export function useTrip() {
     if (changed) persist()
     return changed
   }
-  function restoreDefaults() { data.value = defaultTrip(); saveTrip(data.value) }
+  function restoreDefaults() {
+    const fresh = defaultTrip()
+    if (cloudWriter) fresh.trip.id = trip.value.id
+    data.value = fresh
+    if (cloudWriter) persist()
+    else saveTrip(data.value)
+  }
+  function renameTrip(name) { trip.value.name = name.trim(); persist() }
+  function setCloudTrip(value, writer) {
+    if (!localData) localData = data.value
+    data.value = clone(value)
+    cloudWriter = writer
+  }
+  function endCloudSession() {
+    if (localData) data.value = localData
+    localData = null
+    cloudWriter = null
+  }
+  function getLocalTrip() { return clone(localData || data.value) }
   return { data, trip, members, expenses, addMember, removeMember, addExpense, removeExpense,
-    applyOfficialRates, restoreDefaults }
+    applyOfficialRates, restoreDefaults, renameTrip, setCloudTrip, endCloudSession, getLocalTrip }
 }

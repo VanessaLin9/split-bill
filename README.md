@@ -1,7 +1,7 @@
 # 💸 Split-Bill | 朋友出遊分帳工具
 
-A simple, elegant bill-splitting tool for friends' trips. No login required; trip data stays in your browser via localStorage. ✨
-一個簡單的朋友出遊分帳小工具，無需登入，旅程資料儲存在瀏覽器 localStorage，純前端、隨用即走 ✨
+A simple, elegant bill-splitting tool for friends' trips. Login is optional; signed-out trip data stays in your browser via localStorage. ✨
+一個簡單的朋友出遊分帳小工具，登入為選用功能，未登入時旅程資料儲存在瀏覽器 localStorage，隨用即走 ✨
 
 👉 **[Live Demo | 線上體驗](https://vanessalin9.github.io/split-bill/)**
 
@@ -25,6 +25,11 @@ A simple, elegant bill-splitting tool for friends' trips. No login required; tri
 - 僅使用官方參考匯率，新增花費時選擇幣別並記住上次選擇。外幣記錄下方顯示約略台幣，更新匯率不會改動已儲存的換算金額；缺少官方匯率時無法新增外幣花費。
 - TWD / KRW / JPY use whole units; USD / EUR use two decimal places.
 - Trip data uses `split-bill:v3` in localStorage. Older v2 and legacy keys are preserved during migration; a damaged v3 value is backed up to `split-bill:v3:backup`.
+
+### Optional Google login & cloud storage | 選用 Google 登入與雲端儲存
+- With Firebase configured, sign in with Google to save and switch your own cloud trips. Migration prompts preserve your original local trip; signing out returns to it. Pending edits are mirrored in this browser for offline recovery. Phase 2 does not provide realtime collaboration.
+- 設定 Firebase 後可用 Google 登入、儲存及切換自己的雲端旅程；上傳前會詢問，本機原始旅程保留，登出即可返回。未設定時完全維持純本機模式。
+- Follow [Firebase 設定指南](docs/firebase-setup.md) for project creation, rules, local configuration, GitHub secrets, and troubleshooting.
 
 ### User Experience | 使用體驗
 - 🌐 **Bilingual Support | 雙語支援**: Chinese/English interface with language toggle

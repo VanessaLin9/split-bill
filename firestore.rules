@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // Existing owner (state before the request). Used for read/delete.
+    function ownsTrip(tripId) {
+      return signedIn() && get(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+    }
+    // Owner as it will be after the current batch, so a new trip and its
+    // members/expenses can be created together in one batched write.
+    function ownsTripAfter(tripId) {
+      return signedIn() && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.ownerUid == request.auth.uid;
+    }
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+    match /trips/{tripId} {
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read, delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      // Phase 3: extend ownership checks here with validated memberUids, roles and invites.
+      // memberUids grants no access in Phase 2.
+      match /members/{memberId} {
+        allow read, delete: if ownsTrip(tripId);
+        allow create, update: if ownsTripAfter(tripId);
+      }
+      match /expenses/{expenseId} {
+        allow read, delete: if ownsTrip(tripId);
+        allow create, update: if ownsTripAfter(tripId);
+      }
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
