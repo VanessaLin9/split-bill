@@ -51,6 +51,9 @@
           </div>
         </div>
       </div>
+      <div v-if="auth.configured" class="relative px-4 pb-2">
+        <AuthButton :configured="auth.configured" :user="user" :busy="authStatus === 'loading'" :error="authError" :t="t" @sign-in="auth.signIn" @sign-out="auth.signOut" />
+      </div>
     </header>
 
     <!-- 手機版 Header -->
@@ -93,8 +96,13 @@
           </div>
         </div>
       </div>
+      <div v-if="auth.configured" class="relative px-4 pb-2">
+        <AuthButton :configured="auth.configured" :user="user" :busy="authStatus === 'loading'" :error="authError" :t="t" @sign-in="auth.signIn" @sign-out="auth.signOut" />
+      </div>
     </header>
 
+    <TripSwitcher v-if="user" :trips="cloudTrips" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" />
+    <SyncDialog :plan="syncDialog" :busy="syncBusy" :t="t" @choose="sync.choose" />
     <OfficialRates :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="refreshRates(true)" />
 
     <!-- 手機版內容 -->
@@ -281,6 +289,11 @@
 </template>
 
 <script setup>
+import AuthButton from './components/AuthButton.vue'
+import SyncDialog from './components/SyncDialog.vue'
+import TripSwitcher from './components/TripSwitcher.vue'
+import { useAuth } from './composable/useAuth'
+import { useCloudSync } from './composable/useCloudSync'
 import MembersPanel from './components/MembersPanel.vue'
 import AddExpensePanel from './components/AddExpensePanel.vue'
 import ExpensesPanel from './components/ExpensesPanel.vue'
@@ -293,12 +306,17 @@ import { tabs } from './config/tabs'
 import { useLanguage } from './composable/useLanguage'
 import { useTrip } from './composable/useTrip'
 import { getTotal, getOwedBreakdown, getFinalSettlements } from './lib/settlement'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 
 // 語言相關（composable）
 const { language, t, toggleLanguage } = useLanguage()
 
-const { trip, members, expenses, addMember: addTripMember, removeMember, addExpense: addNewExpense, removeExpense, restoreDefaults, applyOfficialRates } = useTrip()
+const tripSource = useTrip()
+const { trip, members, expenses, renameTrip, addMember: addTripMember, removeMember, addExpense: addNewExpense, removeExpense, restoreDefaults, applyOfficialRates } = tripSource
+const auth = useAuth()
+const { user, status: authStatus, error: authError } = auth
+const sync = useCloudSync(auth, tripSource)
+const { trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
 const displayCurrency = ref(trip.value.baseCurrency)
 const ratesLoading = ref(false)
 const rateStatus = ref('')
@@ -321,6 +339,15 @@ const newExpense = ref({
   sharedWith: [], currency: lastCurrency(),
 })
 
+// Member ids and currency choices belong to one trip/account.
+watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () => {
+  newMember.value = ''
+  newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: lastCurrency() }
+  displayCurrency.value = trip.value.baseCurrency
+  rateStatus.value = ''
+  if (user.value && activeId.value) refreshRates(false)
+})
+
 const isDesktop = ref(false)
 const activeTab = ref('members')
 
@@ -335,12 +362,15 @@ const checkScreenSize = () => {
 }
 
 onMounted(() => {
+  auth.start()
   checkScreenSize()
   window.addEventListener('resize', checkScreenSize)
   refreshRates(false)
 })
 
 onUnmounted(() => {
+  auth.stop()
+  sync.stop()
   window.removeEventListener('resize', checkScreenSize)
 })
 

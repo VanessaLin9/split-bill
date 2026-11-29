@@ -8,12 +8,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "deploy": "gh-pages -d dist"
+    "deploy": "gh-pages -d dist",
+    "test:rules": "npx -y firebase-tools emulators:exec --only firestore --project demo-split-bill \"node tests/emulator/rules.emulator.mjs\""
   },
   "dependencies": {
+    "firebase": "^13.4.0",
     "vue": "^3.5.17"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@vitejs/plugin-vue": "^6.0.0",
     "autoprefixer": "^10.4.21",
     "gh-pages": "^6.3.0",
