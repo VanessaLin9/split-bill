@@ -5,7 +5,7 @@ import { parseJoinHash } from '../lib/invite'
 // Local-mode startup only needs the small unconfigured-invitation notice. Load the
 // subscription/migration machinery when cloud features are actually configured.
 export function useCloudSession(auth, source) {
-  const state = cloudSyncState()
+  const state = cloudSyncState(auth.user)
   let session, disposed = false
   function closeJoin() {
     state.join.value = null
@@ -27,7 +27,7 @@ export function useCloudSession(auth, source) {
     return session
   }).catch(cause => { if (!disposed) { state.error.value = cause.code || cause.message; state.status.value = 'error' } }) : Promise.resolve()
   const actions = Object.fromEntries(['choose', 'selectTrip', 'newTrip', 'uploadLocal', 'retry', 'confirmJoin',
-    'retryJoin', 'leave', 'deleteActiveTrip'].map(method => [method, (...args) => ready.then(value => value?.[method](...args))]))
+    'retryJoin', 'leave', 'deleteActiveTrip', 'claimMember', 'unclaimMember'].map(method => [method, (...args) => ready.then(value => value?.[method](...args))]))
   return { ...state, ...actions, store: lazyCloudStore,
     closeJoin: () => session ? session.closeJoin() : closeJoin(),
     stop: () => { disposed = true; session?.stop() },

@@ -10,10 +10,11 @@ const clone = value => JSON.parse(JSON.stringify(value))
 const equal = sameValue
 const selectedKey = uid => `split-bill:cloud-selected:${uid}`
 const joinKey = 'split-bill:pending-join'
+const editableMember = member => member && Object.fromEntries(Object.entries(member).filter(([key]) => key !== 'claimedBy'))
 
 export function useCloudSync(auth, source, { store = lazyCloudStore, storage = globalThis.localStorage,
-  session = globalThis.sessionStorage, location = globalThis.location, history = globalThis.history, state = cloudSyncState() } = {}) {
-  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join } = state
+  session = globalThis.sessionStorage, location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user) } = {}) {
+  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId } = state
   let user, epoch = 0, selection = 0, stopList, stopTrip, baseline, snapshot, listenerError = false, initialized = false, listFailed = false
   const overlays = new Map()
   let revision = 0, joinGeneration = 0
@@ -34,7 +35,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   }
   function local() {
     ++selection; stopTrip?.(); stopTrip = null; baseline = snapshot = null; overlays.clear()
-    activeId.value = ''; tripDoc.value = null; people.value = []; role.value = 'owner'
+    activeId.value = ''; tripDoc.value = null; people.value = []; claimRows.value = []; role.value = 'owner'
     source.endCloudSession(); source.setReadOnly(false); status.value = 'local'; busy.value = false
   }
   function fallback(reason, id = activeId.value) {
@@ -47,19 +48,26 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     for (const key of Object.keys(next.trip)) {
       if (['members', 'expenses'].includes(key)) {
         const old = new Map(before.trip[key].map(row => [row.id, row])), rows = new Map(next.trip[key].map(row => [row.id, row]))
-        for (const id of new Set([...old.keys(), ...rows.keys()])) if (!equal(old.get(id), rows.get(id))) overlays.set(`${key}/${id}`, { value: rows.get(id) || null, revision })
+        const comparable = row => key === 'members' ? editableMember(row) : row
+        for (const id of new Set([...old.keys(), ...rows.keys()])) if (!equal(comparable(old.get(id)), comparable(rows.get(id)))) overlays.set(`${key}/${id}`, { value: rows.get(id) || null, revision })
       } else if (!equal(before.trip[key], next.trip[key])) overlays.set(key, { value: next.trip[key], revision })
     }
   }
   function applyOverlays(data) {
     const value = clone(data)
     for (const [key, entry] of overlays) {
-      const desired = entry.value
+      let desired = entry.value
       const [name, id] = key.split('/')
       const actual = id ? value.trip[name].find(row => row.id === id) || null : value.trip[name]
+      // Claims come exclusively from snapshots, including while a rename is pending.
+      if (name === 'members' && desired) desired = { ...editableMember(desired), ...(actual?.claimedBy ? { claimedBy: actual.claimedBy } : {}) }
       if (equal(actual, desired)) { overlays.delete(key); continue }
-      if (id) value.trip[name] = [...value.trip[name].filter(row => row.id !== id), ...(desired ? [desired] : [])]
-      else value.trip[name] = desired
+      if (id) {
+        const index = value.trip[name].findIndex(row => row.id === id)
+        if (!desired) value.trip[name] = value.trip[name].filter(row => row.id !== id)
+        else if (index < 0) value.trip[name].push(desired)
+        else value.trip[name][index] = desired
+      } else value.trip[name] = desired
     }
     return value
   }
@@ -86,7 +94,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     if (!user || !id) return
     const token = ++selection, account = user
     stopTrip?.(); overlays.clear(); baseline = snapshot = null; listenerError = false
-    activeId.value = id; people.value = []; tripDoc.value = null; busy.value = true; error.value = ''; status.value = 'syncing'
+    activeId.value = id; people.value = []; claimRows.value = []; tripDoc.value = null; busy.value = true; error.value = ''; status.value = 'syncing'
     source.setReadOnly(true)
     try { storage.setItem(selectedKey(account.uid), id) } catch (cause) { fail(cause) }
     let ensured = false
@@ -100,6 +108,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       }
       if (!value.trip.memberUids?.includes(account.uid)) { fallback('tripRemoved', id); return }
       snapshot = value; tripDoc.value = value.trip; role.value = roleOf(value.trip, account.uid)
+      claimRows.value = value.data.trip.members
       people.value = (value.trip.memberUids || []).map(uid => ({ uid, ...(value.people?.find(row => row.id === uid)?.data || {}), role: roleOf(value.trip, uid) }))
       baseline = applyOverlays(value.data)
       source.setCloudTrip(baseline, write); source.setReadOnly(role.value === 'viewer')
@@ -210,6 +219,21 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     const id = activeId.value, token = epoch
     try { await store.leaveTrip(id, user); if (token === epoch && activeId.value === id) fallback('', id) } catch (cause) { if (token === epoch) fail(cause) }
   }
+  async function changeClaim(method, target) {
+    if (!user || !activeId.value || !snapshot) return false
+    if (method === 'unclaimMember' && target !== user.uid && role.value !== 'owner') return false
+    const token = selection, id = activeId.value, account = user
+    error.value = ''
+    if (banner.value === 'claimFailed') banner.value = ''
+    try {
+      await store[method](id, target, ...(method === 'claimMember' ? [account] : []))
+      if (token === selection) metaStatus(snapshot?.metadata)
+      return true
+    } catch (cause) {
+      if (token === selection) { fail(cause); banner.value = 'claimFailed' }
+      return false
+    }
+  }
   async function deleteActiveTrip() {
     if (!user || !activeId.value || role.value !== 'owner') return
     const id = activeId.value, token = epoch
@@ -224,7 +248,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     ++epoch; ++selection; unwatch(); stopList?.(); stopTrip?.(); source.endCloudSession()
     globalThis.window?.removeEventListener('online', online); globalThis.window?.removeEventListener('offline', offline)
   }
-  return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, choose, selectTrip,
+  return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claims, myClaimId, choose, selectTrip,
+    claimMember: memberId => changeClaim('claimMember', memberId), unclaimMember: uid => changeClaim('unclaimMember', uid),
     newTrip: () => upload(defaultTrip()), uploadLocal: () => upload(source.getLocalTrip(), true), retry, stop,
     confirmJoin, closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
 }

@@ -19,7 +19,7 @@ const addExpense = (data, id, amount = 100) => data.trip.expenses.push({ id, amo
 
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085').split(':')
-  env = await initializeTestEnvironment({ projectId: 'demo-split-bill', firestore: { host, port: Number(port), rules: readFileSync('firestore.rules', 'utf8') } })
+  env = await initializeTestEnvironment({ projectId: 'demo-split-bill-e2e', firestore: { host, port: Number(port), rules: readFileSync('firestore.rules', 'utf8') } })
   for (const uid of ['alice', 'bob', 'carol', 'dave']) {
     users[uid] = user(uid)
     const db = env.authenticatedContext(uid).firestore()
@@ -135,10 +135,56 @@ describe('collaboration flow against real rules', () => {
     expect(lists.at(-1)).toEqual([[id, 'editor']])
   })
 
+  it('claims: member claims a split member; one per account, one per member; merge-writes keep it', async () => {
+    const members = (await stores.alice.loadTrip(id)).data.trip.members
+    const [m0, m1, m2] = members.map(m => m.id)
+    await stores.carol.claimMember(id, m0, users.carol) // editor
+    await failsWith(stores.dave.claimMember(id, m0, users.dave)) // already claimed
+    await failsWith(stores.carol.claimMember(id, m1, users.carol)) // second claim for same account
+    await stores.dave.claimMember(id, m1, users.dave)
+    let loaded = (await stores.bob.loadTrip(id)).data.trip.members
+    expect(loaded.find(m => m.id === m0).claimedBy).toBe('carol')
+    expect(loaded.find(m => m.id === m1).claimedBy).toBe('dave')
+    // an editor rewriting member rows (rename) must not drop or forge claims
+    const base = await stores.bob.loadTrip(id)
+    const next = JSON.parse(JSON.stringify(base.data)); next.trip.members.find(m => m.id === m0).name = 'Renamed'; next.trip.members.find(m => m.id === m1).claimedBy = 'bob'
+    await stores.bob.saveChanges(base, next, 'editor', users.bob)
+    loaded = (await stores.alice.loadTrip(id)).data.trip.members
+    expect(loaded.find(m => m.id === m0)).toMatchObject({ name: 'Renamed', claimedBy: 'carol' })
+    expect(loaded.find(m => m.id === m1).claimedBy).toBe('dave')
+    // a live subscriber sees claims
+    const seen = []
+    const stop = stores.bob.subscribeTrip(id, snap => snap && seen.push(snap.data.trip.members.map(m => m.claimedBy || null)), error => { throw error })
+    await wait(300)
+    await stores.dave.unclaimMember(id, 'dave')
+    await wait(400); stop()
+    expect(seen.at(-1)).not.toContain('dave')
+    // others cannot clear or unclaim for someone else; owner can clear any
+    await failsWith(stores.bob.unclaimMember(id, 'carol'))
+    await stores.alice.unclaimMember(id, 'carol')
+    loaded = (await stores.alice.loadTrip(id)).data.trip.members
+    expect(loaded.every(m => !m.claimedBy)).toBe(true)
+    await stores.carol.claimMember(id, m2, users.carol) // free again after clear
+  })
+
+  it('editors create/list/revoke only their own links; owner sees and revokes all', async () => {
+    const mine = await stores.bob.createInvite(id, 'viewer', 'Tokyo', users.bob)
+    await failsWith(stores.bob.createInvite(id, 'owner', 'Tokyo', users.bob))
+    expect((await stores.bob.listInvites(id, users.bob, 'editor')).map(i => i.token)).toEqual([mine.token])
+    expect((await stores.alice.listInvites(id, users.alice, 'owner')).length).toBeGreaterThan(1)
+    const ownerLink = (await stores.alice.listInvites(id, users.alice, 'owner')).find(i => i.createdBy === 'alice' && !i.revoked)
+    await failsWith(stores.bob.revokeInvite(id, ownerLink.token)) // not bob's
+    await failsWith(stores.bob.createInvite(id, 'editor', 'Tokyo', users.bob, [ownerLink.token])) // regenerate over others' link
+    const again = await stores.bob.createInvite(id, 'viewer', 'Tokyo', users.bob, [mine.token])
+    await stores.alice.revokeInvite(id, again.token) // owner can revoke anyone's
+    expect((await stores.alice.listInvites(id, users.alice, 'owner')).find(i => i.token === again.token).revoked).toBe(true)
+  })
+
   it('member leaves; owner removes a member; both lose access immediately', async () => {
     await stores.dave.leaveTrip(id, users.dave)
     await failsWith(stores.dave.loadTrip(id))
     await stores.alice.removeMember(id, 'carol')
+    expect((await stores.alice.loadTrip(id)).data.trip.members.every(m => !m.claimedBy)).toBe(true) // removal cleared her claim
     await failsWith(stores.carol.loadTrip(id))
     await failsWith(stores.carol.saveChanges(await stores.alice.loadTrip(id), data, 'editor', users.carol))
     expect((await stores.alice.loadTrip(id)).trip.memberUids.sort()).toEqual(['alice', 'bob'])

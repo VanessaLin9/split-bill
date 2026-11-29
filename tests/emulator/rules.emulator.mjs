@@ -2,13 +2,13 @@
 // Run from repo root:  npm run test:rules   (no Firebase login or project needed). Not part of `npm test`.
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { readFileSync } from 'node:fs'
-import { doc, setDoc, getDoc, getDocs, collection, writeBatch, updateDoc, deleteDoc, query, where, arrayUnion, deleteField } from 'firebase/firestore'
+import { doc, setDoc, getDoc, getDocs, collection, writeBatch, updateDoc, deleteDoc, query, where, arrayUnion, arrayRemove, deleteField } from 'firebase/firestore'
 import assert from 'node:assert'
 const env = await initializeTestEnvironment({ projectId: 'demo-split-bill', firestore: { host: process.env.FIRESTORE_EMULATOR_HOST?.split(':')[0] || '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8085), rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8') } })
 let pass = 0
 const t = async (name, fn) => { try { await fn(); pass++; console.log('ok  ', name) } catch (e) { console.log('FAIL', name, e.message.slice(0,300)); process.exitCode = 1 } }
 const db = uid => env.authenticatedContext(uid).firestore()
-const [alice, bob, carol, dave, eve] = ['alice','bob','carol','dave','eve'].map(db)
+const [alice, bob, carol, dave, eve, zed, fay] = ['alice','bob','carol','dave','eve','zed','fay'].map(db)
 const anon = env.unauthenticatedContext().firestore()
 const T = 't1', TOKEN = 'tok_'.padEnd(30,'a'), VTOKEN = 'vtok_'.padEnd(30,'b'), BAD = 'zzz_'.padEnd(30,'z')
 const tripData = uid => ({ ownerUid: uid, memberUids: [uid], name: 'x', schemaVersion: 3 })
@@ -126,11 +126,37 @@ await t('viewer cannot change anything on the trip doc or escalate', async () =>
   await assertFails(updateDoc(doc(carol,'trips',T), { ownerUid:'carol' }))
   await assertFails(deleteDoc(doc(carol,'trips',T)))
 })
-await t('editor/viewer cannot create, read-list, revoke or delete invites', async () => {
+await t('editor/viewer cannot revoke/delete the owner\'s invites; viewer cannot create; editor cannot list all', async () => {
   await assertFails(updateDoc(doc(bob,'trips',T,'invites',TOKEN), { revoked:true }))
   await assertFails(deleteDoc(doc(bob,'trips',T,'invites',TOKEN)))
   await assertFails(setDoc(doc(carol,'trips',T,'invites','mine_'.padEnd(30,'q')), { role:'editor', revoked:false }))
   await assertFails(getDocs(collection(bob,'trips',T,'invites')))
+})
+await t('editor creates editor/viewer links (own createdBy only), lists/revokes only own, never owner role', async () => {
+  const mk = (token, extra) => ({ role:'editor', revoked:false, tripName:'x', createdAt:'n', createdBy:'bob', ...extra })
+  const E1 = 'ed1_'.padEnd(30,'e'), E2 = 'ed2_'.padEnd(30,'e')
+  await assertSucceeds(setDoc(doc(bob,'trips',T,'invites',E1), mk(E1)))
+  await assertSucceeds(setDoc(doc(bob,'trips',T,'invites',E2), mk(E2, { role:'viewer' })))
+  await assertFails(setDoc(doc(bob,'trips',T,'invites','ed3_'.padEnd(30,'e')), mk(0, { role:'owner' })))
+  await assertFails(setDoc(doc(bob,'trips',T,'invites','ed4_'.padEnd(30,'e')), mk(0, { createdBy:'alice' })))
+  await assertFails(setDoc(doc(bob,'trips',T,'invites','ed5_'.padEnd(30,'e')), mk(0, { revoked:true })))
+  await assertFails(setDoc(doc(bob,'trips',T,'invites','ed6_'.padEnd(30,'e')), mk(0, { extra:1 })))
+  await assertFails(setDoc(doc(carol,'trips',T,'invites','ed7_'.padEnd(30,'e')), mk(0, { createdBy:'carol' }))) // viewer
+  await assertFails(setDoc(doc(eve,'trips',T,'invites','ed8_'.padEnd(30,'e')), mk(0, { createdBy:'eve' }))) // stranger
+  const own = await assertSucceeds(getDocs(query(collection(bob,'trips',T,'invites'), where('createdBy','==','bob')))); assert.equal(own.size,2)
+  await assertFails(getDocs(query(collection(bob,'trips',T,'invites'), where('createdBy','==','alice'))))
+  await assertFails(getDocs(collection(bob,'trips',T,'invites')))
+  await assertSucceeds(updateDoc(doc(bob,'trips',T,'invites',E2), { revoked:true }))
+  await assertFails(updateDoc(doc(bob,'trips',T,'invites',E1), { revoked:true, role:'viewer' })) // cannot touch other fields
+  await assertFails(updateDoc(doc(bob,'trips',T,'invites',E2), { revoked:false }))
+  await assertFails(updateDoc(doc(bob,'trips',T,'invites',TOKEN), { revoked:true })) // alice's link
+  await assertFails(deleteDoc(doc(bob,'trips',T,'invites',E1)))
+  await assertSucceeds(updateDoc(doc(alice,'trips',T,'invites',E1), { revoked:true })) // owner revokes anyone's
+  await assertSucceeds(getDocs(collection(alice,'trips',T,'invites')))
+  // a link made by an editor really works for joining, and grants only its role
+  await assertSucceeds(setDoc(doc(bob,'trips',T,'invites','ed9_'.padEnd(30,'e')), mk(0, { role:'viewer' })))
+  await assertSucceeds(join(fay,'fay','ed9_'.padEnd(30,'e'),'viewer'))
+  await assertFails(join(dave,'dave','ed9_'.padEnd(30,'e'),'editor'))
 })
 await t('owner changes roles, promotes viewer to editor, demotes editor', async () => {
   await assertSucceeds(updateDoc(doc(alice,'trips',T), { 'roles.carol':'editor' }))
@@ -157,14 +183,14 @@ await t('revoked invite cannot be used to join; owner can revoke', async () => {
 await t('member leaves: only removes self; cannot remove others or change roles while leaving', async () => {
   await assertFails(updateDoc(doc(dave,'trips',T), { memberUids:['alice','bob','carol'], 'roles.dave': deleteField(), 'roles.bob':'viewer' }))
   await assertFails(updateDoc(doc(dave,'trips',T), { memberUids:['alice','carol','dave'], 'roles.bob': deleteField() }))
-  const b = writeBatch(dave); b.update(doc(dave,'trips',T), { memberUids:['alice','bob','carol'], 'roles.dave': deleteField() })
+  const b = writeBatch(dave); b.update(doc(dave,'trips',T), { memberUids: arrayRemove('dave'), 'roles.dave': deleteField() })
   b.delete(doc(dave,'trips',T,'people','dave')); b.delete(doc(dave,'trips',T,'joins','dave')); await assertSucceeds(b.commit())
   await assertFails(getDoc(doc(dave,'trips',T)))
   await assertFails(setDoc(doc(dave,'trips',T,'expenses','x'), {a:1}))
 })
 await t('owner cannot leave via leave rule; owner removes a member (roles + memberUids + people + joins)', async () => {
   await assertFails(updateDoc(doc(alice,'trips',T), { memberUids:['bob','carol'], 'roles.alice': deleteField() }))
-  const b = writeBatch(alice); b.update(doc(alice,'trips',T), { memberUids:['alice','carol'], 'roles.bob': deleteField() })
+  const b = writeBatch(alice); b.update(doc(alice,'trips',T), { memberUids: arrayRemove('bob'), 'roles.bob': deleteField() })
   b.delete(doc(alice,'trips',T,'people','bob')); b.delete(doc(alice,'trips',T,'joins','bob')); await assertSucceeds(b.commit())
   await assertFails(getDoc(doc(bob,'trips',T)))
   await assertFails(setDoc(doc(bob,'trips',T,'expenses','x'), {a:1}))
@@ -188,11 +214,63 @@ await t('unauthenticated and strangers denied everywhere', async () => {
   await assertFails(setDoc(doc(alice,'misc','x'), {a:1}))
   await assertSucceeds(setDoc(doc(alice,'users','alice'), {displayName:'A'})); await assertFails(getDoc(doc(bob,'users','alice')))
 })
+await t('claim a split member: own claim only, one per account, one account per member', async () => {
+  const claim = (ctx, uid, memberId) => { const b = writeBatch(ctx)
+    b.set(doc(ctx,'trips',T,'claims',uid), { memberId, claimedAt:'n' }); b.update(doc(ctx,'trips',T,'members',memberId), { claimedBy: uid }); return b.commit() }
+  await assertSucceeds(claim(carol,'carol','m0'))                        // viewers may claim themselves
+  await assertFails(claim(fay,'fay','m0'))                               // already claimed (fay is a viewer member via link)
+  await assertFails(claim(carol,'carol','m1'))                           // second claim for the same account
+  await assertFails(claim(alice,'alice','m0'))                           // member already claimed by someone else
+  await assertFails(claim(fay,'carol','m1'))                             // cannot claim as someone else
+  const forged = writeBatch(fay); forged.set(doc(fay,'trips',T,'claims','fay'), { memberId:'m2' }); forged.update(doc(fay,'trips',T,'members','m3'), { claimedBy:'fay' }); await assertFails(forged.commit())
+  const noDoc = writeBatch(fay); noDoc.update(doc(fay,'trips',T,'members','m2'), { claimedBy:'fay' }); await assertFails(noDoc.commit()) // member field without claim doc
+  const onlyDoc = writeBatch(fay); onlyDoc.set(doc(fay,'trips',T,'claims','fay'), { memberId:'m2', claimedAt:'n' }); await assertFails(onlyDoc.commit()) // claim doc without member field
+  await assertFails(setDoc(doc(fay,'trips',T,'members','m2'), { name:'n2', order:2, claimedBy:'fay' })) // viewer cannot rewrite rows
+  await assertFails(updateDoc(doc(zed,'trips',T,'members','m2'), { claimedBy:'zed' })) // stranger
+  await assertSucceeds(claim(fay,'fay','m2'))
+  const s = await getDoc(doc(alice,'trips',T,'members','m0')); assert.equal(s.data().claimedBy, 'carol')
+  await assertSucceeds(getDoc(doc(carol,'trips',T,'claims','carol')))
+  await assertSucceeds(getDocs(collection(fay,'trips',T,'claims')))
+  await assertFails(getDocs(collection(zed,'trips',T,'claims')))
+})
+await t('claims cannot be forged or changed through normal member writes', async () => {
+  await assertFails(updateDoc(doc(alice,'trips',T,'members','m3'), { claimedBy:'carol' }))        // owner cannot set someone else
+  await assertFails(setDoc(doc(alice,'trips',T,'members','m3'), { name:'x', order:3, claimedBy:'alice' }, { merge:true })) // nor claim via row write
+  await assertFails(setDoc(doc(alice,'trips',T,'members','mnew'), { name:'x', order:30, claimedBy:'alice' })) // create with a claim
+  await assertSucceeds(setDoc(doc(alice,'trips',T,'members','m0'), { name:'renamed', order:0 }, { merge:true })) // merge keeps claimedBy
+  assert.equal((await getDoc(doc(alice,'trips',T,'members','m0'))).data().claimedBy, 'carol')
+  await assertFails(setDoc(doc(alice,'trips',T,'members','m0'), { name:'x', order:0 })) // full overwrite would erase the claim
+  await assertFails(updateDoc(doc(carol,'trips',T,'members','m2'), { claimedBy:'carol' }))
+})
+await t('unclaim: only yourself, in one batch with the claim doc; owner can clear any claim', async () => {
+  const dangling = writeBatch(carol); dangling.delete(doc(carol,'trips',T,'claims','carol')); await assertFails(dangling.commit())     // claim doc alone
+  const half = writeBatch(carol); half.update(doc(carol,'trips',T,'members','m0'), { claimedBy: deleteField() }); await assertFails(half.commit()) // field alone
+  const other = writeBatch(carol); other.delete(doc(carol,'trips',T,'claims','fay')); other.update(doc(carol,'trips',T,'members','m2'), { claimedBy: deleteField() }); await assertFails(other.commit())
+  const own = writeBatch(carol); own.delete(doc(carol,'trips',T,'claims','carol')); own.update(doc(carol,'trips',T,'members','m0'), { claimedBy: deleteField() }); await assertSucceeds(own.commit())
+  assert.equal((await getDoc(doc(alice,'trips',T,'members','m0'))).data().claimedBy, undefined)
+  // after unclaiming she can claim another member
+  const b = writeBatch(carol); b.set(doc(carol,'trips',T,'claims','carol'), { memberId:'m1', claimedAt:'n' }); b.update(doc(carol,'trips',T,'members','m1'), { claimedBy:'carol' }); await assertSucceeds(b.commit())
+  // owner clears fay's claim (must also remove claim doc)
+  const bad = writeBatch(alice); bad.update(doc(alice,'trips',T,'members','m2'), { claimedBy: deleteField() }); await assertFails(bad.commit())
+  const clear = writeBatch(alice); clear.delete(doc(alice,'trips',T,'claims','fay')); clear.update(doc(alice,'trips',T,'members','m2'), { claimedBy: deleteField() }); await assertSucceeds(clear.commit())
+  // an editor/other member cannot clear someone else's claim
+  const nope = writeBatch(fay); nope.delete(doc(fay,'trips',T,'claims','carol')); nope.update(doc(fay,'trips',T,'members','m1'), { claimedBy: deleteField() }); await assertFails(nope.commit())
+})
+await t('deleting a claimed split member leaves a stale claim doc that its owner can delete; leaving clears claim', async () => {
+  const b = writeBatch(alice); b.delete(doc(alice,'trips',T,'members','m1')); await assertSucceeds(b.commit()) // owner deletes the member row
+  const stale = writeBatch(carol); stale.delete(doc(carol,'trips',T,'claims','carol')); await assertSucceeds(stale.commit()) // now allowed (member row gone)
+  const c = writeBatch(fay); c.set(doc(fay,'trips',T,'claims','fay'), { memberId:'m4', claimedAt:'n' }); c.update(doc(fay,'trips',T,'members','m4'), { claimedBy:'fay' }); await assertSucceeds(c.commit())
+  const leave = writeBatch(fay) // leaving: remove membership + clear claim in the same batch
+  leave.update(doc(fay,'trips',T), { memberUids: arrayRemove('fay'), 'roles.fay': deleteField() })
+  leave.delete(doc(fay,'trips',T,'claims','fay')); leave.update(doc(fay,'trips',T,'members','m4'), { claimedBy: deleteField() })
+  leave.delete(doc(fay,'trips',T,'people','fay')); leave.delete(doc(fay,'trips',T,'joins','fay')); await assertSucceeds(leave.commit())
+  assert.equal((await getDoc(doc(alice,'trips',T,'members','m4'))).data().claimedBy, undefined)
+})
 await t('delete: non-owner cannot delete trip or subdocs of others; owner deletes all in batches (subdocs first, trip last)', async () => {
   await assertFails(deleteDoc(doc(carol,'trips',T)))
   const snap = await getDocs(collection(alice,'trips',T,'expenses'))
   const refs = [...snap.docs.map(d=>d.ref)]
-  for (const n of ['members','people','joins','invites']) refs.push(...(await getDocs(collection(alice,'trips',T,n))).docs.map(d=>d.ref))
+  for (const n of ['members','people','joins','invites','claims']) refs.push(...(await getDocs(collection(alice,'trips',T,n))).docs.map(d=>d.ref))
   for (let i=0;i<refs.length;i+=499) { const b = writeBatch(alice); refs.slice(i,i+499).forEach(r=>b.delete(r)); await assertSucceeds(b.commit()) }
   await assertFails(deleteDoc(doc(bob,'trips',T)))
   await assertSucceeds(deleteDoc(doc(alice,'trips',T)))

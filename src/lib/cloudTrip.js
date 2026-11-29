@@ -28,7 +28,7 @@ export function tripToCloud(data, uid) {
   const { id, members, expenses, ...trip } = stripUndefined(sanitizeCloud(data).trip)
   const fields = Object.fromEntries(tripFields.filter(key => key in trip).map(key => [key, trip[key]]))
   return { id, trip: { ...fields, schemaVersion: 3, ownerUid: uid, memberUids: [uid], roles: {} },
-    members: members.map(({ id, ...member }, index) => ({ id, data: { ...member, order: Number.isFinite(member.order) ? member.order : index } })),
+    members: members.map(({ id, claimedBy, ...member }, index) => ({ id, data: { ...member, order: Number.isFinite(member.order) ? member.order : index } })),
     expenses: expenses.map(({ id, ...expense }) => ({ id, data: expense })),
   }
 }

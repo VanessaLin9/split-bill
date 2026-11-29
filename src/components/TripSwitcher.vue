@@ -8,7 +8,7 @@
     <button :disabled="busy" @click="$emit('new')" class="rounded border border-white/20 px-2 py-2">{{ t('newTrip') }}</button>
     <input v-if="activeId" :key="activeId" :value="draft" @input="draft = $event.target.value" @focus="editing = true" @blur="finishEditing" :disabled="busy || role === 'viewer'" :aria-label="t('tripName')" :placeholder="t('tripName')" class="w-32 bg-transparent border-b border-white/30 px-1 py-2" @change="$emit('rename', draft)" />
     <span v-if="activeId" class="rounded bg-blue-500/20 px-2 py-1">{{ t(role) }}</span>
-    <button v-if="activeId && role === 'owner'" :disabled="busy" @click="$emit('share')">{{ t('shareTrip') }}</button>
+    <button v-if="activeId && (role === 'owner' || role === 'editor')" :disabled="busy" @click="$emit('share')">{{ t('shareTrip') }}</button>
     <button v-if="activeId" :disabled="busy" @click="$emit('people')">{{ t('accountMembers') }}</button>
     <button v-if="activeId && role === 'owner'" :disabled="busy" @click="$emit('delete')">{{ t('deleteTrip') }}</button>
     <button :disabled="busy" @click="$emit('upload')">{{ t('uploadAsNew') }}</button>

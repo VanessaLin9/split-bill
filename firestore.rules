@@ -67,6 +67,35 @@ service cloud.firestore {
           .hasOnly(['name', 'baseCurrency', 'currencies', 'fxRates', 'updatedAt', 'schemaVersion', 'createdAt']);
     }
 
+    // --- claiming a split member as yourself --------------------------------------------
+    // members/{id}.claimedBy = uid plus claims/{uid} = { memberId } (the doc id enforces one claim per
+    // account; the member's claimedBy enforces one account per member). Always written in one batch.
+    function memberDoc(tripId, memberId) { return /databases/$(database)/documents/trips/$(tripId)/members/$(memberId); }
+    function claimDoc(tripId, uid) { return /databases/$(database)/documents/trips/$(tripId)/claims/$(uid); }
+    function claimOf(d) { return d.get('claimedBy', null); }
+    function isClaim(tripId, memberId) {
+      let uid = request.auth.uid;
+      return readsTrip(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && claimOf(resource.data) == null && request.resource.data.claimedBy == uid
+        && existsAfter(claimDoc(tripId, uid)) && getAfter(claimDoc(tripId, uid)).data.memberId == memberId;
+    }
+    function isUnclaim(tripId, memberId) {
+      let uid = request.auth.uid;
+      return readsTrip(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && claimOf(resource.data) == uid && claimOf(request.resource.data) == null
+        && !existsAfter(claimDoc(tripId, uid));
+    }
+    function isOwnerClear(tripId, memberId) {
+      return ownsTrip(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && claimOf(resource.data) != null && claimOf(request.resource.data) == null
+        && !existsAfter(claimDoc(tripId, claimOf(resource.data)));
+    }
+    // Owners/editors rewrite member rows (rename/reorder) but can never change a claim that way.
+    function claimUnchanged() { return claimOf(request.resource.data) == claimOf(resource.data); }
+
     match /users/{uid} {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
@@ -83,7 +112,9 @@ service cloud.firestore {
       match /members/{memberId} {
         allow read: if readsTrip(tripId);
         allow delete: if writesTrip(tripId);
-        allow create, update: if writesTripAfter(tripId);
+        allow create: if writesTripAfter(tripId) && claimOf(request.resource.data) == null;
+        allow update: if (writesTripAfter(tripId) && claimUnchanged())
+          || isClaim(tripId, memberId) || isUnclaim(tripId, memberId) || isOwnerClear(tripId, memberId);
       }
       match /expenses/{expenseId} {
         allow read: if readsTrip(tripId);
@@ -100,15 +131,38 @@ service cloud.firestore {
         allow delete: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId));
       }
 
-      // Invite links: the token is the document id. Anyone signed in can `get` a token they know;
-      // only the owner can list, create, revoke or delete.
+      // Invite links: the token is the document id. Anyone signed in can `get` a token they know.
+      // The owner manages every link. Editors may create editor/viewer links (never owner: only
+      // those two roles exist), list and revoke only the links they created themselves.
       match /invites/{token} {
         allow get: if signedIn();
-        allow list: if ownsTrip(tripId);
-        allow create, update: if ownsTrip(tripId) && token.size() >= 20
-          && inviteRole(request.resource.data.role) && request.resource.data.revoked is bool
+        allow list: if ownsTrip(tripId)
+          || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid);
+        allow create: if token.size() >= 20 && writesTrip(tripId)
+          && inviteRole(request.resource.data.role) && request.resource.data.revoked == false
+          && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy']);
+        allow update: if (ownsTrip(tripId) && inviteRole(request.resource.data.role) && request.resource.data.revoked is bool
+            && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy']))
+          || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked'])
+            && request.resource.data.revoked == true);
         allow delete: if ownsTrip(tripId);
+      }
+
+      // Which split member each account claimed (doc id = account uid).
+      match /claims/{uid} {
+        allow read: if readsTrip(tripId);
+        allow create: if signedIn() && request.auth.uid == uid && readsTrip(tripId)
+          && request.resource.data.keys().hasOnly(['memberId', 'claimedAt'])
+          && request.resource.data.memberId is string
+          && existsAfter(memberDoc(tripId, request.resource.data.memberId))
+          && claimOf(getAfter(memberDoc(tripId, request.resource.data.memberId)).data) == uid;
+        // Removing a claim doc is only valid together with clearing the member's claimedBy
+        // (or after the member row itself is gone).
+        allow delete: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId))
+          && (!existsAfter(memberDoc(tripId, resource.data.memberId))
+            || claimOf(getAfter(memberDoc(tripId, resource.data.memberId)).data) != uid);
       }
 
       // Proof that a joiner presented a valid, unrevoked token (see joinProof()).

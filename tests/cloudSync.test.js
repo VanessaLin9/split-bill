@@ -35,6 +35,7 @@ async function setup({ local = defaultTrip(), remote = [], hash = '', configured
       const cloud = tripToCloud(data, user.uid); snapshots.set(cloud.id, { ...cloud, data: cloudToTrip(cloud), people: [], metadata: { hasPendingWrites: true } }); return Promise.resolve()
     }),
     saveChanges: vi.fn().mockResolvedValue(), ensurePerson: vi.fn().mockResolvedValue(), ensureUserDoc: vi.fn().mockResolvedValue(),
+    claimMember: vi.fn().mockResolvedValue(), unclaimMember: vi.fn().mockResolvedValue(),
     getTrip: vi.fn(async id => snapshots.get(id)?.trip || null),
     getInvite: vi.fn().mockResolvedValue({ tripName: 'Shared trip', role: 'viewer', revoked: false }),
     joinTrip: vi.fn().mockResolvedValue(), leaveTrip: vi.fn().mockResolvedValue(), deleteTrip: vi.fn().mockResolvedValue(),
@@ -218,6 +219,68 @@ describe('live subscriptions and queued edits', () => {
     s.sync.stop()
     const owner = await setup({ remote: [remote] }); await owner.sync.deleteActiveTrip()
     expect(owner.store.deleteTrip).toHaveBeenCalledWith(id); expect(owner.sync.activeId.value).toBe('')
+  })
+  it('lets viewers claim/unclaim directly, derives claims from snapshots, and resets on switching/logout', async () => {
+    const remote = content(), other = content(), s = await setup({ remote: [remote, other] }), id = remote.trip.id
+    await s.sync.selectTrip(id); await tick()
+    const trip = { ...s.snapshots.get(id).trip, ownerUid: 'owner', roles: { o: 'viewer' } }
+    s.emit(id, { trip })
+    const memberId = s.source.members.value[0].id
+    expect(s.source.readOnly.value).toBe(true)
+    await s.sync.claimMember(memberId)
+    expect(s.store.claimMember).toHaveBeenCalledWith(id, memberId, s.auth.user.value)
+    expect(s.store.saveChanges).not.toHaveBeenCalled()
+    const data = clone(s.source.data.value)
+    data.trip.members[0].claimedBy = 'o'; data.trip.members[1].claimedBy = 'other'
+    s.emit(id, { data })
+    expect(s.sync.claims.value).toEqual({ o: memberId, other: data.trip.members[1].id })
+    expect(s.sync.myClaimId.value).toBe(memberId)
+    await s.sync.unclaimMember('other'); expect(s.store.unclaimMember).not.toHaveBeenCalled()
+    await s.sync.unclaimMember('o'); expect(s.store.unclaimMember).toHaveBeenCalledWith(id, 'o')
+    const unclaimed = clone(data); delete unclaimed.trip.members[0].claimedBy; s.emit(id, { data: unclaimed })
+    expect(s.sync.myClaimId.value).toBe('')
+    await s.sync.selectTrip(other.trip.id); expect(s.sync.claims.value).toEqual({})
+    s.auth.user.value = null
+    expect(s.sync.claims.value).toEqual({}); expect(s.sync.myClaimId.value).toBe('')
+  })
+  it('allows an owner to clear anyone and surfaces claim/unclaim failures in error/banner', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    await s.sync.unclaimMember('other')
+    expect(s.store.unclaimMember).toHaveBeenCalledWith(id, 'other')
+    s.store.claimMember.mockRejectedValue({ code: 'permission-denied' })
+    expect(await s.sync.claimMember(s.source.members.value[0].id)).toBe(false)
+    expect(s.sync.status.value).toBe('error'); expect(s.sync.error.value).toBe('permission-denied')
+    expect(s.sync.banner.value).toBe('claimFailed')
+    s.store.unclaimMember.mockRejectedValue({ code: 'unavailable' })
+    await s.sync.unclaimMember('o'); expect(s.sync.error.value).toBe('unavailable')
+    s.store.unclaimMember.mockResolvedValue()
+    await s.sync.unclaimMember('o'); expect(s.sync.banner.value).toBe(''); expect(s.sync.error.value).toBe('')
+  })
+  it('preserves live claims and unclaims through pending member edits', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    s.store.saveChanges.mockReturnValue(new Promise(() => {}))
+    s.source.members.value[0].name = 'Pending rename'
+    s.source.renameTrip('Trigger save')
+    const data = clone(s.snapshots.get(id).data)
+    data.trip.members[0].claimedBy = 'o'; s.emit(id, { data })
+    expect(s.source.members.value[0]).toMatchObject({ name: 'Pending rename', claimedBy: 'o' })
+    expect(s.sync.myClaimId.value).toBe(data.trip.members[0].id)
+    const unclaimed = clone(data); delete unclaimed.trip.members[0].claimedBy; s.emit(id, { data: unclaimed })
+    expect(s.source.members.value[0].name).toBe('Pending rename')
+    expect(s.source.members.value[0]).not.toHaveProperty('claimedBy')
+    expect(s.sync.myClaimId.value).toBe('')
+  })
+  it('ignores delayed claim failures after changing trips or logging out', async () => {
+    const a = content(), b = content(), s = await setup({ remote: [a, b] })
+    let reject
+    s.store.claimMember.mockImplementation(() => new Promise((_, no) => { reject = no }))
+    const claiming = s.sync.claimMember('m')
+    await s.sync.selectTrip(b.trip.id); await tick()
+    reject({ code: 'permission-denied' }); await claiming
+    expect(s.sync.error.value).toBe(''); expect(s.sync.banner.value).toBe('')
+    s.auth.user.value = null
+    await s.sync.claimMember('m'); await s.sync.unclaimMember('o')
+    expect(s.store.claimMember).toHaveBeenCalledTimes(1); expect(s.store.unclaimMember).not.toHaveBeenCalled()
   })
 })
 

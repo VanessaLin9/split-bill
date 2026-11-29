@@ -105,7 +105,7 @@
     <p v-if="banner" role="alert" class="relative px-4 py-2 text-amber-200">{{ t(banner) }} <button @click="banner = ''">{{ t('close') }}</button></p>
     <p v-if="readOnly" class="relative px-4 py-2 text-blue-100 text-xs">{{ t('readOnly') }}</p>
     <JoinDialog v-if="join" :join="join" :busy="authStatus === 'loading'" :t="t" @sign-in="auth.signIn" @join="sync.confirmJoin" @close="sync.closeJoin" @retry="sync.retryJoin" />
-    <ShareDialog v-if="shareOpen && role === 'owner' && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :store="sync.store" :t="t" @close="shareOpen = false" />
+    <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
     <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
@@ -152,6 +152,9 @@
         <div class="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 shadow-xl h-full overflow-y-auto">
           <!-- 成員管理頁 -->
           <MembersPanel :read-only="readOnly"
+            :key="activeId || 'local'"
+            :cloud-trip="!!activeId" :user="user" :role="role" :people="people" :my-claim-id="myClaimId" :claim-busy="claimBusy"
+            @claim="claimMember" @unclaim="unclaimMember"
             v-if="activeTab === 'members'"
             :members="members"
             :newMember="newMember"
@@ -231,6 +234,9 @@
       <div class="flex-1 overflow-hidden p-4 grid grid-cols-3 gap-2">
         <div class="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 shadow-xl">
           <MembersPanel :read-only="readOnly"
+            :key="activeId || 'local'"
+            :cloud-trip="!!activeId" :user="user" :role="role" :people="people" :my-claim-id="myClaimId" :claim-busy="claimBusy"
+            @claim="claimMember" @unclaim="unclaimMember"
             :members="members"
             :newMember="newMember"
             :t="t"
@@ -327,7 +333,7 @@ const { readOnly, trip, members, expenses, renameTrip, addMember: addTripMember,
 const auth = useAuth()
 const { user, status: authStatus, error: authError } = auth
 const sync = useCloudSession(auth, tripSource)
-const { role, people, banner, join, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
+const { role, people, myClaimId, banner, join, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
 const shareOpen = ref(false), peopleOpen = ref(false), deleteOpen = ref(false), deleting = ref(false)
 watch(activeId, () => { shareOpen.value = peopleOpen.value = deleteOpen.value = false })
 async function deleteCloudTrip() {
@@ -345,7 +351,25 @@ const memberNames = computed(() => Object.fromEntries(members.value.map(member =
 const addMember = () => {
   if (addTripMember(newMember.value)) newMember.value = ''
 }
-const handleRemoveMember = (member) => {
+const claimBusy = ref(false)
+async function claimMember(memberId) {
+  claimBusy.value = true
+  try { await sync.claimMember(memberId) } finally { claimBusy.value = false }
+}
+async function unclaimMember(uid) {
+  claimBusy.value = true
+  try { await sync.unclaimMember(uid) } finally { claimBusy.value = false }
+}
+const handleRemoveMember = async (member) => {
+  if (readOnly.value) return
+  if (expenses.value.some(expense => expense.paidBy === member.id || expense.sharedWith.includes(member.id))) {
+    alert(t('memberInUse').replace('{name}', member.name)); return
+  }
+  const id = trip.value.id, cloudId = activeId.value, uid = user.value?.uid
+  // An editor may delete another account's unused row even when clearing its claim
+  // is denied. The owner/account can subsequently remove the orphaned claim doc.
+  if (activeId.value && member.claimedBy) await sync.unclaimMember(member.claimedBy)
+  if (trip.value.id !== id || activeId.value !== cloudId || user.value?.uid !== uid) return
   if (!removeMember(member.id)) alert(t('memberInUse').replace('{name}', member.name))
 }
 

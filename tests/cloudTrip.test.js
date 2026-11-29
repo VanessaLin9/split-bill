@@ -3,6 +3,13 @@ import { defaultTrip } from '../src/lib/storage'
 import { tripToCloud, cloudToTrip, stripUndefined, roleOf } from '../src/lib/cloudTrip'
 
 describe('cloud v3 conversion', () => {
+  it('keeps claimedBy on loaded member objects but excludes it from every outgoing row', () => {
+    const cloud = tripToCloud(defaultTrip(), 'o')
+    cloud.members[0].data.claimedBy = 'account'
+    const loaded = cloudToTrip(cloud)
+    expect(loaded.trip.members[0].claimedBy).toBe('account')
+    for (const row of tripToCloud(loaded, 'o').members) expect(row.data).not.toHaveProperty('claimedBy')
+  })
   it('keeps historical rate snapshots and separates account fields from local data', () => {
     const data = defaultTrip(), a = data.trip.members[0].id
     data.trip.expenses = [{ id: 'e', amount: 10, currency: 'KRW', fxRate: 0.024, amountInBase: 0.24,

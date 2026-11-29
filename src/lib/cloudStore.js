@@ -20,7 +20,7 @@ export function createCloudStore(getClient = getFirebase) {
     const pending = []
     for (let i = 0; i < operations.length; i += size) {
       const batch = f.writeBatch(db)
-      for (const [method, ref, value] of operations.slice(i, i + size)) batch[method](ref, ...(method === 'delete' ? [] : [value]))
+      for (const [method, ref, ...args] of operations.slice(i, i + size)) batch[method](ref, ...args)
       pending.push(batch.commit())
     }
     await Promise.all(pending)
@@ -79,7 +79,7 @@ export function createCloudStore(getClient = getFirebase) {
   async function createTrip(data, user) {
     const { db, firestore: f } = await client(), cloud = tripToCloud(data, user.uid), parent = f.doc(db, 'trips', cloud.id)
     const ops = [['set', parent, cloud.trip], ['set', f.doc(parent, 'people', user.uid), person(user)]]
-    for (const name of ['members', 'expenses']) for (const row of cloud[name]) ops.push(['set', f.doc(parent, name, row.id), row.data])
+    for (const name of ['members', 'expenses']) for (const row of cloud[name]) ops.push(['set', f.doc(parent, name, row.id), row.data, ...(name === 'members' ? [{ merge: true }] : [])])
     return commit(f, db, ops)
   }
   async function saveChanges(previous, data, role, user) {
@@ -90,7 +90,7 @@ export function createCloudStore(getClient = getFirebase) {
     for (const key of tripFields) if (!equal(before.trip[key], cloud.trip[key])) changes[key] = cloud.trip[key]
     for (const name of ['members', 'expenses']) {
       const old = new Map(before[name].map(row => [row.id, row.data])), next = new Map(cloud[name].map(row => [row.id, row.data]))
-      for (const [id, value] of next) if (!equal(old.get(id), value)) ops.push(['set', f.doc(parent, name, id), value])
+      for (const [id, value] of next) if (!equal(old.get(id), value)) ops.push(['set', f.doc(parent, name, id), value, ...(name === 'members' ? [{ merge: true }] : [])])
       for (const id of old.keys()) if (!next.has(id)) ops.push(['delete', f.doc(parent, name, id)])
     }
     if (ops.length || Object.keys(changes).length) ops.unshift(['update', parent, { ...changes, updatedAt: data.trip.updatedAt }])
@@ -106,14 +106,37 @@ export function createCloudStore(getClient = getFirebase) {
     if (!doc.exists() || doc.data().revoked !== false || !['editor', 'viewer'].includes(doc.data().role)) throw new Error('cloud/invalid-link')
     return { ...doc.data(), token }
   }
-  async function listInvites(id) {
-    const { db, firestore: f } = await client()
-    return rows(await f.getDocs(f.collection(db, 'trips', id, 'invites'))).map(row => ({ ...row.data, token: row.id }))
+  async function listInvites(id, user, role) {
+    const { db, auth, firestore: f } = await client()
+    // Preserve older callers that use the signed-in account without explicit scope.
+    user ||= auth?.currentUser
+    if (!user) throw new Error('cloud/read-only')
+    if (!role) {
+      const trip = await f.getDoc(f.doc(db, 'trips', id))
+      if (!trip.exists()) throw new Error('cloud/trip-not-found')
+      role = roleOf(trip.data(), user.uid)
+    }
+    if (!['owner', 'editor'].includes(role)) throw new Error('cloud/read-only')
+    const collection = f.collection(db, 'trips', id, 'invites')
+    const query = role === 'owner' ? collection : f.query(collection, f.where('createdBy', '==', user.uid))
+    return rows(await f.getDocs(query)).map(row => ({ ...row.data, token: row.id }))
   }
   async function createInvite(id, role, tripName, user, revoke = []) {
     if (!['editor', 'viewer'].includes(role)) throw new Error('cloud/invalid-role')
     const token = makeToken(), value = { role, revoked: false, tripName, createdAt: now(), createdBy: user.uid }
     const { db, firestore: f } = await client()
+    // The rules enforce creation permissions. Check regeneration targets as well so an
+    // editor never submits someone else's tokens, even with a stale dialog list.
+    if (revoke.length) {
+      const trip = await f.getDoc(f.doc(db, 'trips', id))
+      if (!trip.exists()) throw new Error('cloud/trip-not-found')
+      const callerRole = roleOf(trip.data(), user.uid)
+      if (callerRole !== 'owner') {
+        if (callerRole !== 'editor') throw new Error('cloud/read-only')
+        const links = await Promise.all(revoke.map(token => f.getDoc(f.doc(db, 'trips', id, 'invites', token))))
+        if (links.some(link => link.data()?.createdBy !== user.uid)) throw new Error('cloud/not-invite-creator')
+      }
+    }
     await commit(f, db, [...revoke.map(token => ['update', f.doc(db, 'trips', id, 'invites', token), { revoked: true }]),
       ['set', f.doc(db, 'trips', id, 'invites', token), value]])
     return { ...value, token }
@@ -133,12 +156,28 @@ export function createCloudStore(getClient = getFirebase) {
       ['set', f.doc(parent, 'people', user.uid), person(user)],
       ['update', parent, { memberUids: f.arrayUnion(user.uid), [`roles.${user.uid}`]: invite.role }]])
   }
+  async function claimMember(id, memberId, user) {
+    const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
+    return commit(f, db, [['set', f.doc(parent, 'claims', user.uid), { memberId, claimedAt: now() }],
+      ['update', f.doc(parent, 'members', memberId), { claimedBy: user.uid }]])
+  }
+  async function claimCleanup(f, parent, uid) {
+    const ref = f.doc(parent, 'claims', uid), claim = await f.getDoc(ref)
+    if (!claim.exists()) return []
+    const member = f.doc(parent, 'members', claim.data().memberId)
+    const exists = (await f.getDoc(member)).exists()
+    return [['delete', ref], ...(exists ? [['update', member, { claimedBy: f.deleteField() }]] : [])]
+  }
+  async function unclaimMember(id, uid) {
+    const { db, firestore: f } = await client()
+    return commit(f, db, await claimCleanup(f, f.doc(db, 'trips', id), uid))
+  }
   async function removeMember(id, uid) {
     const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
     const trip = await f.getDoc(parent)
     if (trip.data().ownerUid === uid) throw new Error('cloud/owner-cannot-leave')
     return commit(f, db, [['update', parent, { memberUids: f.arrayRemove(uid), [`roles.${uid}`]: f.deleteField() }],
-      ['delete', f.doc(parent, 'people', uid)], ['delete', f.doc(parent, 'joins', uid)]])
+      ['delete', f.doc(parent, 'people', uid)], ['delete', f.doc(parent, 'joins', uid)], ...await claimCleanup(f, parent, uid)])
   }
   async function setRole(id, uid, role) {
     if (!['editor', 'viewer'].includes(role)) throw new Error('cloud/invalid-role')
@@ -151,7 +190,7 @@ export function createCloudStore(getClient = getFirebase) {
     const uid = auth?.currentUser?.uid
     if (uid && (await f.getDocFromServer(parent)).data()?.ownerUid !== uid) throw new Error('cloud/not-owner')
     // Authorize every subdocument delete against the still-existing parent.
-    for (const name of ['members', 'expenses', 'people', 'joins', 'invites']) {
+    for (const name of ['members', 'claims', 'expenses', 'people', 'joins', 'invites']) {
       // Do not delete a parent using an incomplete offline collection cache.
       const docs = await f.getDocsFromServer(f.collection(parent, name))
       await commit(f, db, docs.docs.map(row => ['delete', f.doc(parent, name, row.id)]), 499)
@@ -164,6 +203,7 @@ export function createCloudStore(getClient = getFirebase) {
       photoURL: user.photoURL || '', lastLoginAt: now() }, { merge: true })
   }
   return { subscribeTrips, subscribeTrip, getTrip, loadTrip, createTrip, saveChanges, ensurePerson, getInvite, listInvites,
-    createInvite, revokeInvite, joinTrip, leaveTrip: (id, user) => removeMember(id, user.uid), removeMember, setRole, deleteTrip, ensureUserDoc }
+    createInvite, revokeInvite, joinTrip, claimMember, unclaimMember,
+    leaveTrip: (id, user) => removeMember(id, user.uid), removeMember, setRole, deleteTrip, ensureUserDoc }
 }
 export const cloudStore = createCloudStore()

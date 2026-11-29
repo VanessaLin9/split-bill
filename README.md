@@ -29,6 +29,7 @@ A simple, elegant bill-splitting tool for friends' trips. Login is optional; sig
 ### Optional Google login & cloud storage | 選用 Google 登入與雲端儲存
 - With Firebase configured, sign in with Google to save and switch owned or shared cloud trips. Migration prompts preserve your original local trip; signing out returns to it. Phase 3 adds realtime collaboration, editor/viewer invite links, account roles, leave/remove, and owner-confirmed deletion. Firestore’s persistent offline cache queues edits; different rows sync independently, while concurrent edits to the same row use last-write-wins.
 - 設定 Firebase 後可用 Google 登入、儲存及切換自己的雲端旅程；上傳前會詢問，本機原始旅程保留，登出即可返回。Phase 3 支援即時共編、可編輯／唯讀邀請連結、帳號權限管理與確認刪除旅程；未設定時完全維持純本機模式。移除帳號後仍需撤銷邀請連結，已快取資料無法遠端收回。
+- Split members and accounts are separate by default, optionally linked by claiming (including viewers); owners can clear claims. Owners/editors can create invite links; editors manage only their own. 分帳成員與帳號預設分開，可選擇認領連結；認領不影響結算，編輯者可建立及管理自己的邀請連結。
 - Follow [Firebase 設定指南](docs/firebase-setup.md) for project creation, rules, local configuration, GitHub secrets, and troubleshooting.
 
 ### User Experience | 使用體驗

@@ -9,8 +9,12 @@ export function setup() {
   const f = { doc, collection: doc, where: vi.fn((...args) => args), query: (...args) => args,
     arrayUnion: uid => ({ union: uid }), arrayRemove: uid => ({ remove: uid }), deleteField: () => ({ delete: true }),
     getDoc: vi.fn(async path => snap(documents.get(path))),
-    getDocs: vi.fn(async path => ({ docs: [...documents].filter(([key]) => key.startsWith(path + '/') && key.split('/').length === path.split('/').length + 1)
-      .map(([key, value]) => ({ id: key.split('/').pop(), data: () => value })) })),
+    getDocs: vi.fn(async request => {
+      const [path, filter] = Array.isArray(request) ? request : [request]
+      return { docs: [...documents].filter(([key, value]) => key.startsWith(path + '/') && key.split('/').length === path.split('/').length + 1
+        && (!filter || value[filter[0]] === filter[2]))
+        .map(([key, value]) => ({ id: key.split('/').pop(), data: () => value })) }
+    }),
     setDoc: vi.fn().mockResolvedValue(), updateDoc: vi.fn().mockResolvedValue(),
     deleteDoc: vi.fn(async path => { events.push(['delete', path]) }),
     onSnapshot: vi.fn((path, options, cb, err) => { listeners.set(JSON.stringify(path), { cb, err, options }); return vi.fn(() => listeners.delete(JSON.stringify(path))) }),
@@ -28,6 +32,100 @@ const user = { uid: 'o', displayName: 'Owner', email: 'private' }
 const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
 describe('Firestore collaboration writes', () => {
+  it('strips claims from member creates/renames, always merges, and ignores claim-only diffs', async () => {
+    const { store, batches } = setup(), data = defaultTrip(), id = data.trip.id
+    data.trip.members[0].claimedBy = 'o'
+    await store.createTrip(data, user)
+    const memberOps = batches.flat().filter(op => op[1].includes('/members/'))
+    expect(memberOps).toHaveLength(3)
+    for (const op of memberOps) { expect(op[2]).not.toHaveProperty('claimedBy'); expect(op[3]).toEqual({ merge: true }) }
+    batches.length = 0
+    const next = clone(data); next.trip.members[0].claimedBy = 'concurrent'
+    await store.saveChanges(data, next, 'editor', user)
+    expect(batches).toEqual([])
+    next.trip.members[0].name = 'Renamed'
+    await store.saveChanges(data, next, 'editor', user)
+    expect(batches[0][1]).toEqual(['set', `trips/${id}/members/${next.trip.members[0].id}`, { name: 'Renamed', order: 0 }, { merge: true }])
+  })
+  it('claims in exactly one batch containing only a claim set and member update', async () => {
+    const { store, batches, f } = setup()
+    await store.claimMember('t', 'm', user)
+    expect(f.getDoc).not.toHaveBeenCalled()
+    expect(batches).toEqual([[
+      ['set', 'trips/t/claims/o', { memberId: 'm', claimedAt: expect.any(String) }],
+      ['update', 'trips/t/members/m', { claimedBy: 'o' }],
+    ]])
+  })
+  it.each(['o', 'another-account'])('unclaims self/owner-cleared account %s atomically', async uid => {
+    const { store, documents, batches, f } = setup()
+    documents.set(`trips/t/claims/${uid}`, { memberId: 'm' })
+    documents.set('trips/t/members/m', { name: 'M', claimedBy: uid })
+    await store.unclaimMember('t', uid)
+    expect(f.getDoc).toHaveBeenCalledWith(`trips/t/claims/${uid}`)
+    expect(batches).toEqual([[
+      ['delete', `trips/t/claims/${uid}`], ['update', 'trips/t/members/m', { claimedBy: { delete: true } }],
+    ]])
+  })
+  it('deletes just an orphan claim and no-ops for a missing claim', async () => {
+    const { store, documents, batches } = setup()
+    await store.unclaimMember('t', 'missing'); expect(batches).toEqual([])
+    documents.set('trips/t/claims/o', { memberId: 'deleted' })
+    await store.unclaimMember('t', 'o')
+    expect(batches).toEqual([[['delete', 'trips/t/claims/o']]])
+  })
+  it.each(['leave', 'remove'])('cleans claims in the same %s batch and handles deleted rows', async action => {
+    const { store, documents, batches } = setup()
+    documents.set('trips/t', { ownerUid: 'owner' })
+    documents.set('trips/t/claims/o', { memberId: 'm' })
+    documents.set('trips/t/members/m', { claimedBy: 'o' })
+    const run = () => action === 'leave' ? store.leaveTrip('t', user) : store.removeMember('t', 'o')
+    await run()
+    expect(batches).toHaveLength(1)
+    expect(batches[0]).toHaveLength(5)
+    expect(batches[0].slice(-2)).toEqual([['delete', 'trips/t/claims/o'], ['update', 'trips/t/members/m', { claimedBy: { delete: true } }]])
+    documents.delete('trips/t/members/m'); batches.length = 0
+    await run()
+    expect(batches[0]).toHaveLength(4)
+    expect(batches[0].at(-1)).toEqual(['delete', 'trips/t/claims/o'])
+  })
+  it('lists all invites for owners and queries only createdBy for editors; viewers cannot list', async () => {
+    const { store, documents, f } = setup()
+    documents.set('trips/t/invites/own', { createdBy: 'o' })
+    documents.set('trips/t/invites/other', { createdBy: 'other' })
+    expect(await store.listInvites('t', user, 'owner')).toHaveLength(2)
+    expect(f.getDocs).toHaveBeenLastCalledWith('trips/t/invites')
+    expect(await store.listInvites('t', user, 'editor')).toEqual([{ token: 'own', createdBy: 'o' }])
+    expect(f.where).toHaveBeenCalledWith('createdBy', '==', 'o')
+    expect(f.getDocs).toHaveBeenLastCalledWith(['trips/t/invites', ['createdBy', '==', 'o']])
+    await expect(store.listInvites('t', user, 'viewer')).rejects.toThrow('read-only')
+  })
+  it('keeps older listInvites(id) callers scoped using the authenticated account and trip role', async () => {
+    const { f, documents } = setup()
+    documents.set('trips/t', { ownerUid: 'owner', memberUids: ['owner', 'editor', 'viewer'], roles: { editor: 'editor', viewer: 'viewer' } })
+    documents.set('trips/t/invites/own', { createdBy: 'editor' })
+    documents.set('trips/t/invites/other', { createdBy: 'owner' })
+    const as = uid => createCloudStore(async () => ({ db: {}, auth: { currentUser: { uid } }, firestore: f }))
+    expect(await as('owner').listInvites('t')).toHaveLength(2)
+    expect(await as('editor').listInvites('t')).toEqual([{ token: 'own', createdBy: 'editor' }])
+    await expect(as('viewer').listInvites('t')).rejects.toThrow('read-only')
+  })
+  it('allows editor creation/regeneration of own links and rejects others before writing', async () => {
+    const { store, documents, batches, f } = setup()
+    documents.set('trips/t', { ownerUid: 'owner', memberUids: ['owner', 'o'], roles: { o: 'editor' } })
+    documents.set('trips/t/invites/own', { createdBy: 'o', role: 'viewer', revoked: false })
+    documents.set('trips/t/invites/other', { createdBy: 'owner', role: 'viewer', revoked: false })
+    const invite = await store.createInvite('t', 'viewer', 'Trip', user)
+    expect(batches[0]).toEqual([['set', `trips/t/invites/${invite.token}`, { role: 'viewer', revoked: false, tripName: 'Trip', createdAt: expect.any(String), createdBy: 'o' }]])
+    batches.length = 0
+    await store.createInvite('t', 'viewer', 'Trip', user, ['own'])
+    expect(batches[0][0]).toEqual(['update', 'trips/t/invites/own', { revoked: true }])
+    batches.length = 0
+    await expect(store.createInvite('t', 'viewer', 'Trip', user, ['own', 'other'])).rejects.toThrow('not-invite-creator')
+    await expect(store.createInvite('t', 'owner', 'Trip', user)).rejects.toThrow('invalid-role')
+    expect(batches).toEqual([])
+    await store.revokeInvite('t', 'own')
+    expect(f.updateDoc).toHaveBeenCalledWith('trips/t/invites/own', { revoked: true })
+  })
   it('creates a parent and exact owner people profile in the same batch, chunks 500', async () => {
     const { store, batches } = setup(), data = defaultTrip()
     data.trip.members = Array.from({ length: 1000 }, (_, i) => ({ id: `m${i}`, name: `M${i}` }))
@@ -43,7 +141,7 @@ describe('Firestore collaboration writes', () => {
     await store.saveChanges(prev, next, 'editor', user)
     expect(batches.flat()).toEqual([
       ['update', `trips/${id}`, { name: 'changed', updatedAt: next.trip.updatedAt }],
-      ['set', `trips/${id}/members/${next.trip.members[0].id}`, expect.objectContaining({ name: 'changed', order: 0 })],
+      ['set', `trips/${id}/members/${next.trip.members[0].id}`, expect.objectContaining({ name: 'changed', order: 0 }), { merge: true }],
       ['delete', `trips/${id}/members/${removed.id}`],
     ])
     expect(Object.keys(batches[0][0][2]).sort()).toEqual(['name', 'updatedAt'])
@@ -109,7 +207,8 @@ describe('Firestore collaboration writes', () => {
     commits.forEach(resolve => resolve()); await saving
   })
   it('creates exact invites and regenerates by revoking old tokens atomically', async () => {
-    const { store, batches, f } = setup()
+    const { store, batches, f, documents } = setup()
+    documents.set('trips/t', { ownerUid: 'o' })
     const result = await store.createInvite('t', 'editor', 'Trip', user, ['old1', 'old2'])
     expect(batches[0]).toEqual([
       ['update', 'trips/t/invites/old1', { revoked: true }], ['update', 'trips/t/invites/old2', { revoked: true }],
@@ -118,12 +217,13 @@ describe('Firestore collaboration writes', () => {
     await store.revokeInvite('t', result.token)
     expect(f.updateDoc).toHaveBeenCalledWith(`trips/t/invites/${result.token}`, { revoked: true })
   })
-  it('deletes all five subcollections in chunks <=499 with trip strictly last', async () => {
+  it('deletes all six subcollections in chunks <=499 with trip strictly last', async () => {
     const { store, documents, batches, events } = setup()
-    for (const name of ['members', 'expenses', 'people', 'joins', 'invites']) for (let i = 0; i < 501; i++) documents.set(`trips/t/${name}/${i}`, {})
+    for (const name of ['members', 'claims', 'expenses', 'people', 'joins', 'invites']) for (let i = 0; i < 501; i++) documents.set(`trips/t/${name}/${i}`, {})
     await store.deleteTrip('t')
-    expect(batches.map(b => b.length)).toEqual(Array(5).fill([499, 2]).flat())
-    expect(events.at(-1)).toEqual(['delete', 'trips/t']); expect(events).toHaveLength(2506)
+    expect(batches.map(b => b.length)).toEqual(Array(6).fill([499, 2]).flat())
+    expect([...new Set(events.slice(0, -1).map(event => event[1].split('/')[2]))]).toEqual(['members', 'claims', 'expenses', 'people', 'joins', 'invites'])
+    expect(events.at(-1)).toEqual(['delete', 'trips/t']); expect(events).toHaveLength(3007)
   })
   it('refuses to delete anything when the signed-in user is not the owner (editors can delete rows)', async () => {
     const { f, documents, events } = setup()

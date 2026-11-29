@@ -13,6 +13,7 @@ import peopleSource from '../src/components/PeopleDialog.vue?raw'
 import ConfirmDialog from '../src/components/ConfirmDialog.vue'
 import confirmSource from '../src/components/ConfirmDialog.vue?raw'
 import MembersPanel from '../src/components/MembersPanel.vue'
+import membersSource from '../src/components/MembersPanel.vue?raw'
 import AddExpensePanel from '../src/components/AddExpensePanel.vue'
 import ExpensesPanel from '../src/components/ExpensesPanel.vue'
 import OfficialRates from '../src/components/OfficialRates.vue'
@@ -56,6 +57,57 @@ function mount(component, props) {
 }
 
 describe('collaboration dialogs', () => {
+  it('shows Share to editors and owners, hides it and the dialog from viewers', async () => {
+    for (const role of ['owner', 'editor', 'viewer']) {
+      const html = await render(TripSwitcher, { role, activeId: 't', trips: [], status: 'synced' })
+      expect(html.includes(t('shareTrip'))).toBe(role !== 'viewer')
+    }
+    const store = { listInvites: vi.fn().mockResolvedValue([]) }
+    const viewer = mount(components[0], { open: true, tripId: 't', role: 'viewer', user: { uid: 'v' }, store, t })
+    await tick(); expect(viewer.find('section')).toHaveLength(0); expect(store.listInvites).not.toHaveBeenCalled()
+    viewer.unmount()
+  })
+  it('filters editor links and regenerates/revokes only own links of that role', async () => {
+    vi.stubGlobal('location', { origin: 'https://example.com' })
+    const links = [
+      { token: 'own-editor', role: 'editor', createdBy: 'e', createdAt: '2026', revoked: false },
+      { token: 'own-editor-2', role: 'editor', createdBy: 'e', createdAt: '2025', revoked: false },
+      { token: 'own-viewer', role: 'viewer', createdBy: 'e', createdAt: '2026', revoked: false },
+      { token: 'other-editor', role: 'editor', createdBy: 'owner', createdAt: '2026', revoked: false },
+      { token: 'other-revoked', role: 'viewer', createdBy: 'owner', createdAt: '2026', revoked: true },
+    ]
+    const user = { uid: 'e' }, store = { listInvites: vi.fn().mockResolvedValue(links),
+      createInvite: vi.fn().mockResolvedValue({ token: 'new', role: 'editor', createdBy: 'e', createdAt: '2027', revoked: false }), revokeInvite: vi.fn().mockResolvedValue() }
+    const view = mount(components[0], { open: true, tripId: 't', name: 'Trip', user, role: 'editor', store, t })
+    await tick()
+    expect(store.listInvites).toHaveBeenCalledWith('t', user, 'editor')
+    expect(view.find('input').map(input => input.props.value.split('.').at(-1))).toEqual(['own-editor', 'own-editor-2', 'own-viewer'])
+    expect(view.find('details')).toHaveLength(0)
+    view.click(t('regenerateLink')); await tick()
+    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', user, ['own-editor', 'own-editor-2'])
+    view.click(t('revokeLink')); await tick()
+    expect(store.revokeInvite).toHaveBeenCalledWith('t', 'new')
+    expect(store.revokeInvite).toHaveBeenCalledTimes(1)
+    view.state.role = 'viewer'; await tick()
+    expect(view.find('section')).toHaveLength(0)
+    view.unmount()
+  })
+  it('shows all active owner links with creator names and a revoke control for each', async () => {
+    vi.stubGlobal('location', { origin: 'https://example.com' })
+    const store = { listInvites: vi.fn().mockResolvedValue([
+      { token: 'mine', role: 'editor', createdBy: 'o', createdAt: '2027', revoked: false },
+      { token: 'theirs', role: 'editor', createdBy: 'e', createdAt: '2026', revoked: false },
+    ]), revokeInvite: vi.fn().mockResolvedValue() }
+    const view = mount(components[0], { open: true, tripId: 't', user: { uid: 'o' }, role: 'owner', people: [{ uid: 'e', displayName: 'Editor Name' }], store, t })
+    await tick()
+    expect(view.find('input')).toHaveLength(2)
+    expect(view.find('p').some(p => p.text === 'Created by: Editor Name')).toBe(true)
+    const revoke = view.find('button').filter(button => button.text === t('revokeLink'))
+    expect(revoke).toHaveLength(2)
+    revoke[1].props.onClick(); await tick()
+    expect(store.revokeInvite).toHaveBeenCalledWith('t', 'theirs')
+    view.unmount()
+  })
   it.each(['unconfigured', 'logged-out', 'confirm', 'invalid', 'denied', 'offline'])('renders join %s with translations', async state => {
     for (const language of ['zh', 'en']) {
       const html = await render(JoinDialog, { join: { state, tripName: 'Seoul', role: 'viewer' }, t: key => translations[language][key] })
@@ -110,6 +162,43 @@ describe('collaboration dialogs', () => {
   it('only offers use-cloud/upload-as-new for foreign same-id conflicts', async () => {
     const html = await render(SyncDialog, { plan: { type: 'conflict-prompt', canOverwrite: false } })
     expect(html).not.toContain(t('overwriteCloud')); expect(html).toContain(t('useCloud')); expect(html).toContain(t('uploadAsNew'))
+  })
+})
+
+describe('split member claims', () => {
+  const members = [{ id: 'a', name: 'Alice', claimedBy: 'me' }, { id: 'b', name: 'Bob', claimedBy: 'other' }, { id: 'c', name: 'Chris' }]
+  const people = [{ uid: 'me', displayName: 'My Account', photoURL: 'my-avatar.png' }, { uid: 'other', displayName: 'Other Account', photoURL: 'other-avatar.png' }]
+  it.each(['zh', 'en'])('shows linked names/avatars and own/owner actions in %s', async language => {
+    const translate = key => translations[language][key]
+    const html = await render(MembersPanel, { members, people, user: { uid: 'me' }, cloudTrip: true, role: 'owner', myClaimId: 'a', t: translate })
+    expect(html).toContain('My Account'); expect(html).toContain('my-avatar.png')
+    expect(html).toContain('Other Account'); expect(html).toContain('other-avatar.png')
+    expect(html).toContain(translate('unclaimMember')); expect(html).toContain(translate('clearClaim'))
+    expect(html).not.toContain(translate('claimMember')); expect(html).not.toContain('undefined')
+  })
+  it.each(['editor', 'viewer'])('lets an unclaimed %s claim, and shows unclaim only for self', async role => {
+    const props = { members, people, cloudTrip: true, user: { uid: 'new' }, role, readOnly: role === 'viewer' }
+    const html = await render(MembersPanel, props)
+    expect(html).toContain(t('claimMember')); expect(html).not.toContain(t('clearClaim')); expect(html).not.toContain(t('unclaimMember'))
+    const self = await render(MembersPanel, { ...props, user: { uid: 'me' }, myClaimId: 'a' })
+    expect(self).toContain(t('unclaimMember')); expect(self).not.toContain(t('claimMember')); expect(self).not.toContain(t('clearClaim'))
+  })
+  it('emits claim/unclaim for a viewer and confirms owner clear before emitting', async () => {
+    const claim = vi.fn(), unclaim = vi.fn()
+    const view = mount(withRender(MembersPanel, membersSource), { members, people, cloudTrip: true, role: 'viewer', readOnly: true, user: { uid: 'new' }, t, onClaim: claim, onUnclaim: unclaim })
+    view.click(t('claimMember')); expect(claim).toHaveBeenCalledWith('c')
+    view.state.user = { uid: 'me' }; view.state.myClaimId = 'a'; await tick()
+    view.click(t('unclaimMember')); expect(unclaim).toHaveBeenCalledWith('me')
+    unclaim.mockClear(); view.state.role = 'owner'; await tick()
+    view.click(t('clearClaim')); await tick(); expect(unclaim).not.toHaveBeenCalled()
+    view.click(t('cancel')); await tick(); expect(unclaim).not.toHaveBeenCalled()
+    view.click(t('clearClaim')); await tick(); view.click(t('confirm')); await tick()
+    expect(unclaim).toHaveBeenCalledWith('other'); view.unmount()
+  })
+  it('keeps local mode free of claim UI, including saved cloud-looking member fields', async () => {
+    const html = await render(MembersPanel, { members, people, role: 'owner', user: { uid: 'me' } })
+    expect(html).not.toContain('Account'); expect(html).not.toContain('avatar')
+    expect(html).not.toContain(t('claimMember')); expect(html).not.toContain(t('clearClaim')); expect(html).not.toContain(t('unclaimMember'))
   })
 })
 
