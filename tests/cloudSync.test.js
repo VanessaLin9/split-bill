@@ -1,320 +1,262 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { defaultTrip, STORAGE_KEY } from '../src/lib/storage'
+import { tripToCloud, cloudToTrip } from '../src/lib/cloudTrip'
 import { planLogin, hasLocalContent } from '../src/lib/loginPlan'
-import { useCloudSync, mirrorKey } from '../src/composable/useCloudSync'
+import { useCloudSync } from '../src/composable/useCloudSync'
 const clone = value => JSON.parse(JSON.stringify(value))
-const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
-const content = () => { const value = defaultTrip(); value.trip.name = 'Local'; return value }
-function storage(data) {
-  const map = new Map([[STORAGE_KEY, JSON.stringify(data)]])
-  return { getItem: key => map.get(key) ?? null, setItem: vi.fn((key, value) => map.set(key, value)) }
+const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+const content = () => { const data = defaultTrip(); data.trip.name = 'Local'; return data }
+function memory(initial = {}) {
+  const map = new Map(Object.entries(initial))
+  return { getItem: key => map.get(key) ?? null, setItem: vi.fn((key, value) => map.set(key, value)), removeItem: key => map.delete(key) }
 }
 let stop
-async function setup(local, cloud = []) {
-  const saved = storage(local)
-  vi.stubGlobal('localStorage', saved)
-  vi.stubGlobal('window', new EventTarget())
+async function setup({ local = defaultTrip(), remote = [], hash = '', configured = true, pending, signedIn = true, listMetadata = {} } = {}) {
+  const storage = memory({ [STORAGE_KEY]: JSON.stringify(local) }), session = memory(pending ? { 'split-bill:pending-join': JSON.stringify(pending) } : {})
+  vi.stubGlobal('localStorage', storage); vi.stubGlobal('window', new EventTarget())
   vi.resetModules()
-  const { useTrip } = await import('../src/composable/useTrip')
-  const source = useTrip()
-  const auth = { user: ref(null) }
-  const store = {
-    listTrips: vi.fn().mockResolvedValue(cloud.map(data => ({ id: data.trip.id, name: data.trip.name, updatedAt: data.trip.updatedAt }))),
-    loadTrip: vi.fn(async id => clone(cloud.find(data => data.trip.id === id))),
-    saveTrip: vi.fn().mockResolvedValue(), ensureUserDoc: vi.fn().mockResolvedValue(),
+  const { useTrip } = await import('../src/composable/useTrip'), source = useTrip()
+  const auth = { user: ref(null), configured }, snapshots = new Map(), subscriptions = new Map()
+  for (const data of remote) {
+    const cloud = tripToCloud(data, 'o')
+    snapshots.set(cloud.id, { ...cloud, data: cloudToTrip(cloud), people: [], metadata: {} })
   }
-  const sync = useCloudSync(auth, source, { store, storage: saved, delay: 10 })
+  const rows = () => [...snapshots.values()].map(s => ({ id: s.id, ...s.trip }))
+  let emitList, listError
+  const stops = []
+  const store = {
+    subscribeTrips: vi.fn((uid, cb, err) => { emitList = cb; listError = err; queueMicrotask(() => cb(rows(), listMetadata)); const off = vi.fn(); stops.push(off); return off }),
+    subscribeTrip: vi.fn((id, cb, err) => {
+      subscriptions.set(id, { cb, err }); queueMicrotask(() => { if (snapshots.has(id)) cb(clone(snapshots.get(id))) })
+      const off = vi.fn(() => subscriptions.delete(id)); stops.push(off); return off
+    }),
+    createTrip: vi.fn((data, user) => {
+      const cloud = tripToCloud(data, user.uid); snapshots.set(cloud.id, { ...cloud, data: cloudToTrip(cloud), people: [], metadata: { hasPendingWrites: true } }); return Promise.resolve()
+    }),
+    saveChanges: vi.fn().mockResolvedValue(), ensurePerson: vi.fn().mockResolvedValue(), ensureUserDoc: vi.fn().mockResolvedValue(),
+    getTrip: vi.fn(async id => snapshots.get(id)?.trip || null),
+    getInvite: vi.fn().mockResolvedValue({ tripName: 'Shared trip', role: 'viewer', revoked: false }),
+    joinTrip: vi.fn().mockResolvedValue(), leaveTrip: vi.fn().mockResolvedValue(), deleteTrip: vi.fn().mockResolvedValue(),
+    loadTrip: vi.fn(async id => clone(snapshots.get(id))),
+  }
+  const history = { replaceState: vi.fn() }
+  const sync = useCloudSync(auth, source, { store, storage, session, location: { hash, pathname: '/split-bill/', search: '' }, history })
   stop = sync.stop
-  const original = saved.getItem(STORAGE_KEY)
-  auth.user.value = { uid: 'owner' }
+  if (signedIn) auth.user.value = { uid: 'o', displayName: 'Owner' }
   await tick()
-  return { source, auth, sync, saved, store, original }
+  const emit = (id, change = {}) => {
+    const value = { ...clone(snapshots.get(id)), ...change }; snapshots.set(id, value); subscriptions.get(id)?.cb(value)
+  }
+  return { sync, source, auth, store, storage, session, history, snapshots, subscriptions, emit, stops,
+    emitList: (value, metadata) => emitList(value, metadata), listError: value => listError(value) }
 }
-afterEach(() => { stop?.(); stop = undefined; vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals() })
 
-describe('pure login planning', () => {
-  it('recognizes defaults by member names, independent of ids and order', () => {
-    const local = defaultTrip()
-    local.trip.members.reverse()
-    expect(hasLocalContent(local)).toBe(false)
-    local.trip.members.pop()
-    expect(hasLocalContent(local)).toBe(true)
-  })
-  it('recognizes expense-only and named content', () => {
-    const local = defaultTrip()
-    local.trip.expenses.push({ id: 'expense' })
-    expect(hasLocalContent(local)).toBe(true)
-    expect(hasLocalContent(content())).toBe(true)
-  })
-  it('plans all cloud/local combinations and id conflicts', () => {
-    const empty = defaultTrip(); const local = content()
-    const rows = [{ id: local.trip.id, updatedAt: '2025' }, { id: 'newest', updatedAt: '2026' }]
-    expect(planLogin({ local: empty, cloudTrips: [] }).type).toBe('create-empty')
+describe('login planning and local isolation', () => {
+  it('recognizes default names independent of order and all migration plans', () => {
+    const empty = defaultTrip(), local = content(); empty.trip.members.reverse()
+    expect(hasLocalContent(empty)).toBe(false)
+    empty.trip.members.pop(); expect(hasLocalContent(empty)).toBe(true)
     expect(planLogin({ local, cloudTrips: [] }).type).toBe('needs-upload-prompt')
-    expect(planLogin({ local, cloudTrips: rows })).toEqual({ type: 'conflict-prompt', id: local.trip.id })
-    expect(planLogin({ local, cloudTrips: [rows[1]] })).toEqual({ type: 'new-upload-prompt', id: 'newest' })
-    expect(planLogin({ local: empty, cloudTrips: rows })).toEqual({ type: 'use-cloud', id: 'newest' })
-    expect(planLogin({ local: empty, cloudTrips: rows, lastSelected: local.trip.id }).id).toBe(local.trip.id)
-    expect(planLogin({ local: empty, cloudTrips: rows, lastSelected: 'deleted' }).id).toBe('newest')
+    expect(planLogin({ local: defaultTrip(), cloudTrips: [] }).type).toBe('create-empty')
+    const rows = [{ id: local.trip.id, ownerUid: 'o', updatedAt: '2025' }, { id: 'new', updatedAt: '2026' }]
+    expect(planLogin({ local, cloudTrips: rows, uid: 'o' })).toEqual({ type: 'conflict-prompt', id: local.trip.id, canOverwrite: true })
+    expect(planLogin({ local, cloudTrips: rows, uid: 'other' }).canOverwrite).toBe(false)
+    expect(planLogin({ local, cloudTrips: [rows[1]] }).type).toBe('new-upload-prompt')
+    expect(planLogin({ local: defaultTrip(), cloudTrips: rows, lastSelected: local.trip.id }).id).toBe(local.trip.id)
+  })
+  it.each(['upload', 'new', 'cloud', 'overwrite', 'skip'])('preserves local storage and restores local data after %s', async choice => {
+    const local = content(), remote = clone(local); remote.trip.name = 'Remote'
+    const s = await setup({ local, remote: choice === 'upload' ? [] : [remote] })
+    const original = s.storage.getItem(STORAGE_KEY)
+    await s.sync.choose(choice); await tick()
+    s.source.renameTrip('Cloud edit'); s.source.addMember('New'); await tick()
+    expect(s.storage.getItem(STORAGE_KEY)).toBe(original)
+    expect(s.storage.setItem.mock.calls.filter(([key]) => key === STORAGE_KEY)).toHaveLength(0)
+    expect(s.store.saveChanges).toHaveBeenCalled()
+    s.auth.user.value = null; expect(s.source.data.value).toEqual(local)
+  })
+  it('keeps local-only edits and uploads the current local version later', async () => {
+    const s = await setup({ local: content() })
+    await s.sync.choose('later'); s.source.renameTrip('Latest local')
+    expect(JSON.parse(s.storage.getItem(STORAGE_KEY)).trip.name).toBe('Latest local')
+    s.sync.retry(); expect(s.sync.status.value).toBe('local')
+    await s.sync.uploadLocal(); await tick()
+    expect(s.store.createTrip.mock.calls[0][0].trip.name).toBe('Latest local')
+    s.auth.user.value = null; expect(s.source.trip.value.name).toBe('Latest local')
+  })
+  it('does not create an empty trip from an empty cache before the server list arrives', async () => {
+    const s = await setup({ listMetadata: { fromCache: true } })
+    expect(s.store.createTrip).not.toHaveBeenCalled(); expect(s.sync.dialog.value).toBeNull()
+    const data = content(), cloud = tripToCloud(data, 'o')
+    s.snapshots.set(cloud.id, { ...cloud, data: cloudToTrip(cloud), people: [], metadata: {} })
+    s.emitList([{ ...cloud.trip, id: cloud.id }], { fromCache: false }); await tick()
+    expect(s.sync.activeId.value).toBe(cloud.id); expect(s.store.createTrip).not.toHaveBeenCalled()
+  })
+  it('can retry an initial trip-list listener error without treating it as an empty account', async () => {
+    const s = await setup({ listMetadata: { fromCache: true } })
+    s.listError({ code: 'unavailable' }); expect(s.sync.status.value).toBe('error')
+    s.sync.retry(); await tick(); expect(s.store.subscribeTrips).toHaveBeenCalledTimes(2)
+    expect(s.store.createTrip).not.toHaveBeenCalled()
+  })
+  it('blocks overwriting a shared same-id trip in both plan and action', async () => {
+    const local = content(), s = await setup({ local, remote: [local], signedIn: false })
+    const snapshot = s.snapshots.get(local.trip.id); snapshot.trip.ownerUid = 'other'
+    snapshot.trip.roles = { o: 'viewer' }; snapshot.trip.memberUids.push('other')
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.dialog.value.canOverwrite).toBe(false)
+    await s.sync.choose('overwrite'); expect(s.store.saveChanges).not.toHaveBeenCalled()
   })
 })
 
-describe('migration and sync preserve the local trip', () => {
-  it.each([
-    ['upload', 'none'], ['overwrite', 'conflict'], ['new', 'conflict'], ['cloud', 'conflict'],
-    ['new', 'different'], ['skip', 'different'],
-  ])('%s with %s cloud trips never writes split-bill:v3', async (choice, kind) => {
-    vi.useFakeTimers()
-    const local = content()
-    const remote = clone(local); remote.trip.name = 'Cloud'
-    if (kind === 'different') remote.trip.id = 'different'
-    const { sync, source, saved, store, auth, original } = await setup(local, kind === 'none' ? [] : [remote])
-    const expected = kind === 'none' ? 'needs-upload-prompt' : kind === 'conflict' ? 'conflict-prompt' : 'new-upload-prompt'
-    expect(sync.dialog.value.type).toBe(expected)
-    expect(store.saveTrip).not.toHaveBeenCalled()
-    await sync.choose(choice)
-    source.renameTrip('Edited')
-    source.addMember('New member')
-    source.applyOfficialRates({ rates: { KRW: 0.024 }, fetchedAt: 'now', date: 'date' })
-    await vi.advanceTimersByTimeAsync(20)
-    expect(saved.getItem(STORAGE_KEY)).toBe(original)
-    expect(saved.setItem.mock.calls.filter(([key]) => key === STORAGE_KEY)).toHaveLength(0)
-    expect(store.saveTrip).toHaveBeenCalled()
-    const id = store.saveTrip.mock.calls.at(-1)[0].trip.id
-    expect(store.saveTrip.mock.calls.at(-1)[1]).toBe('owner')
-    if (choice === 'new') expect(id).not.toBe(local.trip.id)
-    else expect(id).toBe(choice === 'skip' ? remote.trip.id : local.trip.id)
-    expect(JSON.parse(saved.getItem(mirrorKey('owner', id))).pending).toBe(false)
-    auth.user.value = null
-    expect(source.data.value).toEqual(local)
+describe('live subscriptions and queued edits', () => {
+  it('shows remote changes live and diffs each edit against the latest assembled data', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    const data = clone(s.source.data.value); data.trip.name = 'Remote edit'
+    s.emit(id, { data }); expect(s.source.trip.value.name).toBe('Remote edit')
+    s.source.addMember('Added'); await tick()
+    const [prev, next, role, user] = s.store.saveChanges.mock.calls[0]
+    expect(prev.trip.name).toBe('Remote edit'); expect(next.trip.members).toHaveLength(4)
+    expect(role).toBe('owner'); expect(user.uid).toBe('o')
+    expect(s.sync.status.value).toBe('syncing')
   })
-  it.each(['upload', 'overwrite', 'new'])('uploads the current local edits when choosing %s, then restores them on sign-out', async choice => {
-    vi.useFakeTimers()
-    const local = content()
-    const { sync, source, saved, store, auth } = await setup(local, choice === 'upload' ? [] : [clone(local)])
-    source.renameTrip('Edited while deciding')
-    source.addMember('Before activation')
-    source.applyOfficialRates({ rates: { KRW: 0.024 }, fetchedAt: 'now', date: 'date' })
-    const current = clone(source.data.value)
-    const disk = saved.getItem(STORAGE_KEY)
-    expect(JSON.parse(disk)).toEqual(current)
-    expect(saved.getItem(mirrorKey('owner', 'local'))).toBeNull()
-    await sync.choose(choice)
-    await vi.advanceTimersByTimeAsync(20)
-    expect(store.saveTrip.mock.calls[0][0].trip).toMatchObject({
-      name: current.trip.name, members: current.trip.members, fxRates: current.trip.fxRates,
-    })
-    source.renameTrip('Cloud edit')
-    expect(saved.getItem(STORAGE_KEY)).toBe(disk)
-    auth.user.value = null
-    expect(source.data.value).toEqual(current)
+  it('waits for an uncached trip instead of treating a cache miss as deletion', async () => {
+    const remote = content(), s = await setup({ remote: [remote] })
+    await s.sync.selectTrip('uncached')
+    const listener = s.subscriptions.get('uncached')
+    listener.cb({ id: 'uncached', missing: true, metadata: { fromCache: true } })
+    expect(s.sync.activeId.value).toBe('uncached'); expect(s.sync.banner.value).toBe('')
+    expect(s.sync.status.value).toBe('syncing')
+    vi.stubGlobal('navigator', { onLine: false })
+    listener.cb({ id: 'uncached', missing: true, metadata: { fromCache: true } })
+    expect(s.sync.status.value).toBe('offline'); expect(s.sync.busy.value).toBe(false)
   })
-  it('keeps local-only edits in normal storage through retry, reconnect, sign-out and reload', async () => {
-    vi.useFakeTimers()
-    const { sync, source, saved, store, auth } = await setup(content())
-    source.renameTrip('Before choosing')
-    await sync.choose('later')
-    source.renameTrip('Local-only edit')
-    source.addMember('Local member')
-    source.applyOfficialRates({ rates: { KRW: 0.024 }, fetchedAt: 'now', date: 'date' })
-    const current = clone(source.data.value)
-    sync.retry()
-    window.dispatchEvent(new Event('online'))
-    await vi.advanceTimersByTimeAsync(20)
-    expect(sync.status.value).toBe('local')
-    expect(sync.dialog.value).toBeNull()
-    expect(sync.activeId.value).toBe('')
-    expect(store.listTrips).toHaveBeenCalledOnce()
-    expect(store.saveTrip).not.toHaveBeenCalled()
-    expect(saved.getItem(mirrorKey('owner', 'local'))).toBeNull()
-    expect(JSON.parse(saved.getItem(STORAGE_KEY))).toEqual(current)
-    auth.user.value = null
-    expect(source.data.value).toEqual(current)
-    vi.resetModules()
-    const { useTrip } = await import('../src/composable/useTrip')
-    expect(useTrip().data.value).toEqual(current)
+  it('uses snapshot metadata for pending writes/offline and surfaces rejections', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    s.emit(id, { metadata: { hasPendingWrites: true } }); expect(s.sync.status.value).toBe('syncing')
+    s.emit(id, { metadata: { hasPendingWrites: false } }); expect(s.sync.status.value).toBe('synced')
+    vi.stubGlobal('navigator', { onLine: false })
+    s.emit(id, { metadata: { fromCache: true } }); expect(s.sync.status.value).toBe('offline')
+    vi.stubGlobal('navigator', { onLine: true })
+    s.subscriptions.get(id).err({ code: 'unavailable' }); expect(s.sync.status.value).toBe('offline')
+    s.store.saveChanges.mockRejectedValueOnce({ code: 'permission-denied' })
+    s.source.renameTrip('Denied'); await tick()
+    expect(s.sync.status.value).toBe('error'); expect(s.sync.error.value).toBe('permission-denied')
   })
-  it('can activate a cloud trip directly after choosing local only and restores the latest local edits', async () => {
-    const remote = content()
-    const { sync, source, saved, auth } = await setup(content(), [remote])
-    await sync.choose('later')
-    source.renameTrip('Latest local')
-    const current = clone(source.data.value)
-    await sync.selectTrip(remote.trip.id)
-    expect(sync.activeId.value).toBe(remote.trip.id)
-    expect(sync.status.value).toBe('synced')
-    source.renameTrip('Cloud only')
-    expect(JSON.parse(saved.getItem(STORAGE_KEY))).toEqual(current)
-    auth.user.value = null
-    expect(source.data.value).toEqual(current)
+  it('does not wait for server acks or lose edits when other listeners emit intermediate snapshots', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    s.store.saveChanges.mockReturnValue(new Promise(() => {}))
+    s.source.renameTrip('One'); s.source.addMember('Two')
+    expect(s.store.saveChanges).toHaveBeenCalledTimes(2)
+    const optimistic = clone(s.source.data.value)
+    s.emit(id, { metadata: { hasPendingWrites: true } })
+    expect(s.source.trip.value.name).toBe('One'); expect(s.source.members.value).toHaveLength(4)
+    s.emit(id, { data: optimistic, metadata: { hasPendingWrites: true } })
+    s.emit(id, { data: optimistic, metadata: { hasPendingWrites: false } })
+    expect(s.sync.status.value).toBe('synced')
   })
-  it('keeps edits local while login loads and plans against those current edits', async () => {
-    const { sync, source, store, auth, saved } = await setup(defaultTrip(), [content()])
-    auth.user.value = null
-    let finishListing
-    store.listTrips.mockImplementationOnce(() => new Promise(resolve => { finishListing = resolve }))
-    auth.user.value = { uid: 'owner' }
-    source.renameTrip('Edited during login')
-    const current = clone(source.data.value)
-    expect(sync.activeId.value).toBe('')
-    expect(JSON.parse(saved.getItem(STORAGE_KEY))).toEqual(current)
-    finishListing([]); await tick()
-    expect(sync.dialog.value.type).toBe('needs-upload-prompt')
-    expect(store.saveTrip).not.toHaveBeenCalled()
-    auth.user.value = null
-    expect(source.data.value).toEqual(current)
+  it('does not mask later remote rows when Firestore returns fields in another key order', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    s.store.saveChanges.mockReturnValue(new Promise(() => {}))
+    s.source.addMember('Added')
+    const echoed = clone(s.source.data.value)
+    echoed.trip.members = echoed.trip.members.map(row => Object.fromEntries(Object.entries(row).reverse()))
+    s.emit(id, { data: echoed, metadata: { hasPendingWrites: true } })
+    echoed.trip.members.at(-1).name = 'Remote rename'
+    s.emit(id, { data: echoed, metadata: {} })
+    expect(s.source.members.value.at(-1).name).toBe('Remote rename')
   })
-  it('keeps local-only status if an earlier profile write later fails', async () => {
-    const { sync, source, store, auth } = await setup(content())
-    auth.user.value = null
-    let rejectProfile
-    store.ensureUserDoc.mockImplementationOnce(() => new Promise((resolve, reject) => { rejectProfile = reject }))
-    auth.user.value = { uid: 'owner' }; await tick()
-    await sync.choose('later')
-    source.renameTrip('Still local')
-    rejectProfile(new Error('offline')); await tick()
-    expect(sync.status.value).toBe('local')
-    expect(sync.error.value).toBe('')
-    expect(store.saveTrip).not.toHaveBeenCalled()
+  it('does not discard a newer edit when an older queued write is rejected', async () => {
+    const remote = content(), s = await setup({ remote: [remote] })
+    let reject
+    s.store.saveChanges.mockImplementationOnce(() => new Promise((_, no) => { reject = no }))
+      .mockReturnValue(new Promise(() => {}))
+    s.source.renameTrip('Rejected'); s.source.renameTrip('Newer')
+    reject({ code: 'permission-denied' }); await tick()
+    expect(s.source.trip.value.name).toBe('Newer'); expect(s.sync.status.value).toBe('error')
   })
-  it('silently creates a cloud trip for empty local data and uses most recent existing trip', async () => {
-    vi.useFakeTimers()
-    const first = await setup(defaultTrip())
-    expect(first.sync.dialog.value).toBeNull()
-    expect(first.sync.activeId.value).toBeTruthy()
-    await vi.advanceTimersByTimeAsync(20)
-    expect(first.store.saveTrip).toHaveBeenCalledOnce()
-    first.sync.stop()
-    const old = content(); old.trip.updatedAt = '2025'
-    const latest = content(); latest.trip.updatedAt = '2026'
-    const second = await setup(defaultTrip(), [old, latest])
-    expect(second.sync.activeId.value).toBe(latest.trip.id)
-    expect(second.store.saveTrip).not.toHaveBeenCalled()
+  it('disables all mutators for a viewer and reflects live promotion', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    const trip = { ...s.snapshots.get(id).trip, ownerUid: 'other', roles: { o: 'viewer' } }
+    s.emit(id, { trip }); expect(s.sync.role.value).toBe('viewer'); expect(s.source.readOnly.value).toBe(true)
+    const before = clone(s.source.data.value)
+    expect(s.source.renameTrip('No')).toBe(false); expect(s.source.addMember('No')).toBe(false)
+    expect(s.source.removeMember(s.source.members.value[0].id)).toBe(false)
+    expect(s.source.addExpense({})).toBe(false); expect(s.source.removeExpense('x')).toBe(false)
+    expect(s.source.restoreDefaults()).toBe(false); expect(s.source.applyOfficialRates({ rates: {} })).toBe(false)
+    expect(s.source.data.value).toEqual(before); expect(s.store.saveChanges).not.toHaveBeenCalled()
+    s.emit(id, { trip: { ...trip, roles: { o: 'editor' } } })
+    expect(s.source.addMember('Yes')).toBe(true)
   })
-  it('debounces edits, keeps failed writes pending and retries without losing newer edits', async () => {
-    vi.useFakeTimers()
-    const { sync, source, saved, store } = await setup(defaultTrip(), [content()])
-    store.saveTrip.mockRejectedValueOnce({ code: 'permission-denied' })
-    source.renameTrip('one'); source.renameTrip('two')
-    await vi.advanceTimersByTimeAsync(20)
-    expect(store.saveTrip).toHaveBeenCalledTimes(1)
-    expect(sync.status.value).toBe('error')
-    expect(JSON.parse(saved.getItem(mirrorKey('owner', sync.activeId.value)))).toMatchObject({ pending: true, data: { trip: { name: 'two' } } })
-    sync.retry(); await tick()
-    expect(store.loadTrip).toHaveBeenCalledTimes(1) // no server read over pending edits
-    expect(store.saveTrip).toHaveBeenCalledTimes(2)
-    expect(sync.status.value).toBe('synced')
-    expect(source.trip.value.name).toBe('two')
+  it.each(['membership', 'permission', 'deleted', 'list'])('falls back with a banner on %s', async kind => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    if (kind === 'membership') s.emit(id, { trip: { ...s.snapshots.get(id).trip, memberUids: [] } })
+    if (kind === 'permission') s.subscriptions.get(id).err({ code: 'permission-denied' })
+    if (kind === 'deleted') s.subscriptions.get(id).cb(null)
+    if (kind === 'list') s.emitList([])
+    expect(s.sync.activeId.value).toBe(''); expect(s.sync.banner.value).toBeTruthy()
+    expect(s.sync.status.value).toBe('local'); expect(s.source.readOnly.value).toBe(false)
   })
-  it('serializes writes and cannot mark a newer edit synced before its own acknowledgement', async () => {
-    vi.useFakeTimers()
-    const { sync, source, store, saved } = await setup(defaultTrip(), [content()])
-    let acknowledge
-    store.saveTrip.mockImplementationOnce(() => new Promise(resolve => { acknowledge = resolve }))
-    source.renameTrip('first')
-    await vi.advanceTimersByTimeAsync(20)
-    source.renameTrip('second')
-    await vi.advanceTimersByTimeAsync(20)
-    expect(store.saveTrip).toHaveBeenCalledOnce()
-    expect(sync.status.value).toBe('syncing')
-    acknowledge(); await tick()
-    expect(store.saveTrip).toHaveBeenCalledTimes(2)
-    expect(store.saveTrip.mock.calls[1][0].trip.name).toBe('second')
-    expect(JSON.parse(saved.getItem(mirrorKey('owner', sync.activeId.value))).pending).toBe(false)
+  it('falls back to another trip, remembers selection and cleans listeners on switch/logout', async () => {
+    const a = content(), b = content(), s = await setup({ remote: [a, b] })
+    await s.sync.selectTrip(b.trip.id); await tick()
+    expect(s.subscriptions.has(a.trip.id)).toBe(false)
+    expect(s.storage.getItem('split-bill:cloud-selected:o')).toBe(b.trip.id)
+    s.subscriptions.get(b.trip.id).cb(null); await tick()
+    expect(s.sync.activeId.value).toBe(a.trip.id)
+    s.auth.user.value = null
+    expect(s.subscriptions.size).toBe(0); expect(s.stops.every(fn => fn.mock.calls.length)).toBe(true)
   })
-  it('recovers pending mirror data on next login and preserves edits after sign-out', async () => {
-    vi.useFakeTimers()
-    const { sync, source, store, auth, saved, original } = await setup(defaultTrip(), [content()])
-    const id = sync.activeId.value
-    source.renameTrip('Offline edit')
-    auth.user.value = null // leave before debounce flushes
-    expect(saved.getItem(STORAGE_KEY)).toBe(original)
-    store.saveTrip.mockRejectedValue(new Error('offline'))
-    auth.user.value = { uid: 'owner' }; await tick()
-    expect(sync.activeId.value).toBe(id)
-    expect(source.trip.value.name).toBe('Offline edit')
-    expect(JSON.parse(saved.getItem(mirrorKey('owner', id))).pending).toBe(true)
-    expect(sync.status.value).toBe('error')
-  })
-  it('keeps local edits after sign-out and does not treat a failed empty listing as no cloud data', async () => {
-    const local = content()
-    const { sync, source, auth, store, saved } = await setup(local)
-    await sync.choose('later')
-    source.renameTrip('local-only edit')
-    auth.user.value = null
-    store.listTrips.mockRejectedValue(new Error('offline'))
-    auth.user.value = { uid: 'owner' }; await tick()
-    expect(sync.status.value).toBe('error')
-    expect(store.saveTrip).not.toHaveBeenCalled()
-    expect(source.trip.value.name).toBe('local-only edit')
-    expect(JSON.parse(saved.getItem(STORAGE_KEY))).toEqual(source.data.value)
-  })
-  it('ignores stale login results after signing out', async () => {
-    const { sync, source, auth, store } = await setup(defaultTrip())
-    auth.user.value = null
-    let resolve
-    store.listTrips.mockImplementation(() => new Promise(done => { resolve = done }))
-    const before = clone(source.data.value)
-    auth.user.value = { uid: 'owner' }
-    auth.user.value = null
-    resolve([{ id: 'old-session' }]); await tick()
-    expect(sync.activeId.value).toBe('')
-    expect(source.data.value).toEqual(before)
-    expect(sync.busy.value).toBe(false)
+  it('supports explicit leave/delete and rejects owner leave/viewer delete', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    await s.sync.leave(); expect(s.store.leaveTrip).not.toHaveBeenCalled()
+    s.emit(id, { trip: { ...s.snapshots.get(id).trip, ownerUid: 'other' } })
+    await s.sync.deleteActiveTrip(); expect(s.store.deleteTrip).not.toHaveBeenCalled()
+    await s.sync.leave(); expect(s.store.leaveTrip).toHaveBeenCalledWith(id, expect.objectContaining({ uid: 'o' }))
+    expect(s.sync.activeId.value).toBe('')
+    s.sync.stop()
+    const owner = await setup({ remote: [remote] }); await owner.sync.deleteActiveTrip()
+    expect(owner.store.deleteTrip).toHaveBeenCalledWith(id); expect(owner.sync.activeId.value).toBe('')
   })
 })
 
-describe('cloud recovery edge cases', () => {
-  it('keeps in-memory edits and retries after localStorage quota failures', async () => {
-    vi.useFakeTimers()
-    const { sync, source, store, saved, original } = await setup(defaultTrip(), [content()])
-    const normalWrite = saved.setItem.getMockImplementation()
-    saved.setItem.mockImplementation(() => { throw new Error('QuotaExceededError') })
-    source.renameTrip('Keep this edit')
-    expect(sync.status.value).toBe('error')
-    expect(source.trip.value.name).toBe('Keep this edit')
-    saved.setItem.mockImplementation(normalWrite)
-    sync.retry(); await tick()
-    expect(store.saveTrip.mock.calls.at(-1)[0].trip.name).toBe('Keep this edit')
-    expect(source.trip.value.name).toBe('Keep this edit')
-    expect(sync.status.value).toBe('synced')
-    expect(saved.getItem(STORAGE_KEY)).toBe(original)
+describe('pending join and redirect recovery', () => {
+  const token = 'a'.repeat(43), hash = `#join=shared.${token}`
+  it('explains missing configuration without initializing cloud', async () => {
+    const s = await setup({ hash, configured: false, signedIn: false })
+    expect(s.sync.join.value.state).toBe('unconfigured')
+    expect(s.store.subscribeTrips).not.toHaveBeenCalled()
+    expect(s.history.replaceState).toHaveBeenCalledWith(null, '', '/split-bill/')
   })
-  it('keeps a newer edit when a trip reload finishes with an older server version', async () => {
-    vi.useFakeTimers()
-    const remote = content()
-    const { sync, source, store } = await setup(defaultTrip(), [remote])
-    let finishLoad
-    store.loadTrip.mockImplementationOnce(() => new Promise(resolve => { finishLoad = resolve }))
-    const loading = sync.selectTrip(remote.trip.id)
-    // A previously started official-rate request may complete while a trip is loading.
-    source.applyOfficialRates({ rates: { KRW: 0.027 }, fetchedAt: 'now', date: 'date' })
-    finishLoad(clone(remote)); await loading
-    expect(source.trip.value.fxRates.KRW.rate).toBe(0.027)
-    await vi.advanceTimersByTimeAsync(20)
-    expect(store.saveTrip.mock.calls.at(-1)[0].trip.fxRates.KRW.rate).toBe(0.027)
+  it('persists a logged-out invitation, skips upload prompt and joins after confirmation', async () => {
+    const local = content(), s = await setup({ hash, local, signedIn: false })
+    expect(s.sync.join.value.state).toBe('logged-out')
+    expect(JSON.parse(s.session.getItem('split-bill:pending-join'))).toEqual({ tripId: 'shared', token })
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.join.value).toMatchObject({ state: 'confirm', tripName: 'Shared trip', role: 'viewer' })
+    expect(s.sync.dialog.value).toBeNull(); expect(s.store.createTrip).not.toHaveBeenCalled()
+    await s.sync.confirmJoin(); await tick()
+    expect(s.store.joinTrip).toHaveBeenCalledWith('shared', token, { uid: 'o' })
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.sync.join.value).toBeNull()
+    expect(s.session.getItem('split-bill:pending-join')).toBeNull()
+    expect(JSON.parse(s.storage.getItem(STORAGE_KEY))).toEqual(local)
   })
-  it('renders the mirror when a one-shot cloud load fails', async () => {
-    const remote = content()
-    const { sync, source, store } = await setup(defaultTrip(), [remote])
-    store.loadTrip.mockRejectedValue(new Error('offline'))
-    await sync.selectTrip(remote.trip.id)
-    expect(source.data.value).toEqual(remote)
-    expect(sync.status.value).toBe('error')
-    expect(sync.busy.value).toBe(false)
+  it('recovers the invitation from sessionStorage after redirect', async () => {
+    const s = await setup({ pending: { tripId: 'shared', token }, local: content() })
+    expect(s.sync.join.value.state).toBe('confirm'); expect(s.sync.dialog.value).toBeNull()
   })
-  it('remembers the selected trip and keeps cloud reset on the same id', async () => {
-    vi.useFakeTimers()
-    const first = content(); const second = content()
-    const { sync, source, auth, store, saved, original } = await setup(defaultTrip(), [first, second])
-    await sync.selectTrip(second.trip.id)
-    auth.user.value = null; auth.user.value = { uid: 'owner' }; await tick()
-    expect(sync.activeId.value).toBe(second.trip.id)
-    source.restoreDefaults()
-    expect(source.trip.value.id).toBe(second.trip.id)
-    await vi.advanceTimersByTimeAsync(20)
-    expect(store.saveTrip.mock.calls.at(-1)[0].trip.id).toBe(second.trip.id)
-    expect(saved.getItem(STORAGE_KEY)).toBe(original)
+  it.each([['cloud/invalid-link', 'invalid'], ['permission-denied', 'denied'], ['unavailable', 'offline']])('shows %s correctly', async (code, state) => {
+    const s = await setup({ hash, signedIn: false })
+    s.store.getInvite.mockRejectedValue({ code }); s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.join.value.state).toBe(state); expect(s.store.joinTrip).not.toHaveBeenCalled()
+  })
+  it('opens an existing membership even with a revoked invite and ignores stale auth results', async () => {
+    const data = content(); data.trip.id = 'shared'
+    const s = await setup({ hash, remote: [data], signedIn: false })
+    s.store.getInvite.mockReturnValue(new Promise(() => {}))
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.store.joinTrip).not.toHaveBeenCalled()
+    s.auth.user.value = null; expect(s.source.trip.value.id).not.toBe('shared')
   })
 })

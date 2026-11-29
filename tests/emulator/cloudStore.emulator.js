@@ -1,0 +1,168 @@
+// Integration test: the REAL cloudStore client against the REAL firestore.rules in the Firebase Emulator.
+// Run with `npm run test:rules` (needs Java 11+; no Firebase login/project). Not part of `npm test`.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { initializeTestEnvironment } from '@firebase/rules-unit-testing'
+import * as firestore from 'firebase/firestore'
+import { readFileSync } from 'node:fs'
+import { createCloudStore } from '../../src/lib/cloudStore'
+import { defaultTrip } from '../../src/lib/storage'
+
+// Runs the real client code (cloudStore) against the real rules in the Firebase Emulator.
+let env
+const users = {}
+const stores = {}
+const wait = (ms = 50) => new Promise(resolve => setTimeout(resolve, ms))
+const user = uid => ({ uid, displayName: uid.toUpperCase(), photoURL: '', email: `${uid}@x.test` })
+const failsWith = async promise => { try { await promise } catch (error) { return error } throw new Error('expected failure') }
+const addExpense = (data, id, amount = 100) => data.trip.expenses.push({ id, amount, currency: 'TWD', fxRate: 1, fxSource: 'base',
+  amountInBase: amount, paidBy: data.trip.members[0].id, sharedWith: data.trip.members.map(m => m.id), description: id, createdAt: new Date().toISOString() })
+
+beforeAll(async () => {
+  const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085').split(':')
+  env = await initializeTestEnvironment({ projectId: 'demo-split-bill', firestore: { host, port: Number(port), rules: readFileSync('firestore.rules', 'utf8') } })
+  for (const uid of ['alice', 'bob', 'carol', 'dave']) {
+    users[uid] = user(uid)
+    const db = env.authenticatedContext(uid).firestore()
+    stores[uid] = createCloudStore(async () => ({ db, auth: { currentUser: { uid } }, firestore }))
+  }
+})
+afterAll(() => env?.cleanup())
+
+describe('collaboration flow against real rules', () => {
+  const data = defaultTrip()
+  data.trip.name = 'Tokyo'
+  addExpense(data, 'e1'); addExpense(data, 'e2', 250)
+  const id = data.trip.id
+  let editorInvite, viewerInvite
+
+  it('owner creates a trip and loads it back unchanged', async () => {
+    await stores.alice.createTrip(data, users.alice)
+    const loaded = await stores.alice.loadTrip(id)
+    expect(loaded.data.trip.expenses.map(e => e.id)).toEqual(['e1', 'e2'])
+    expect(loaded.data.trip.members.map(m => m.name)).toEqual(data.trip.members.map(m => m.name))
+    expect(loaded.trip.memberUids).toEqual(['alice'])
+  })
+
+  it('owner generates editor + viewer links; non-owner cannot list/create', async () => {
+    editorInvite = await stores.alice.createInvite(id, 'editor', 'Tokyo', users.alice)
+    viewerInvite = await stores.alice.createInvite(id, 'viewer', 'Tokyo', users.alice)
+    expect(editorInvite.token.length).toBeGreaterThanOrEqual(32)
+    expect(await stores.alice.listInvites(id)).toHaveLength(2)
+    await failsWith(stores.bob.listInvites(id))
+    await failsWith(stores.bob.createInvite(id, 'editor', 'x', users.bob))
+  })
+
+  it('stranger cannot read the trip; joining with a bad token fails', async () => {
+    await failsWith(stores.bob.loadTrip(id))
+    await failsWith(stores.bob.joinTrip(id, 'nope'.padEnd(40, 'x'), users.bob))
+  })
+
+  it('bob joins as editor, carol as viewer; joining twice is a no-op', async () => {
+    await stores.bob.joinTrip(id, editorInvite.token, users.bob)
+    await stores.carol.joinTrip(id, viewerInvite.token, users.carol)
+    await stores.bob.joinTrip(id, editorInvite.token, users.bob)
+    const trip = (await stores.alice.loadTrip(id)).trip
+    expect(trip.memberUids.sort()).toEqual(['alice', 'bob', 'carol'])
+    expect(trip.roles).toEqual({ bob: 'editor', carol: 'viewer' })
+  })
+
+  it('realtime: alice sees bob\'s new expense live, with per-row writes', async () => {
+    const seen = []
+    const stop = stores.alice.subscribeTrip(id, snap => snap && seen.push(snap.data.trip.expenses.map(e => e.id)), error => { throw error })
+    await wait(300)
+    const base = (await stores.bob.loadTrip(id))
+    const next = JSON.parse(JSON.stringify(base.data)); addExpense(next, 'e3', 75)
+    await stores.bob.saveChanges(base, next, 'editor', users.bob)
+    await wait(500)
+    stop()
+    expect(seen.at(-1)).toEqual(['e1', 'e2', 'e3'])
+  })
+
+  it('editor can edit rows, rename and update rates (only allowed trip fields)', async () => {
+    const base = await stores.bob.loadTrip(id)
+    const next = JSON.parse(JSON.stringify(base.data))
+    next.trip.name = 'Tokyo 2026'
+    next.trip.fxRates = { JPY: { rate: 0.21, source: 'official', updatedAt: 'x' } }
+    next.trip.expenses = next.trip.expenses.filter(e => e.id !== 'e1')
+    next.trip.members.push({ id: 'm-new', name: 'Newbie' })
+    next.trip.updatedAt = new Date().toISOString()
+    await stores.bob.saveChanges(base, next, 'editor', users.bob)
+    const after = await stores.alice.loadTrip(id)
+    expect(after.data.trip.name).toBe('Tokyo 2026')
+    expect(after.data.trip.expenses.map(e => e.id)).toEqual(['e2', 'e3'])
+    expect(after.data.trip.members.map(m => m.name)).toContain('Newbie')
+    expect(after.trip.roles).toEqual({ bob: 'editor', carol: 'viewer' }) // untouched by editor writes
+    expect(after.trip.memberUids).toHaveLength(3)
+  })
+
+  it('viewer cannot write (client guard and rules)', async () => {
+    const base = await stores.carol.loadTrip(id)
+    const next = JSON.parse(JSON.stringify(base.data)); addExpense(next, 'sneaky')
+    await failsWith(stores.carol.saveChanges(base, next, 'viewer', users.carol))
+    await failsWith(stores.carol.saveChanges(base, next, 'editor', users.carol)) // lying about the role is rejected by rules
+    const after = await stores.alice.loadTrip(id)
+    expect(after.data.trip.expenses.map(e => e.id)).not.toContain('sneaky')
+  })
+
+  it('nobody but the owner can change roles, remove others or delete', async () => {
+    await failsWith(stores.bob.setRole(id, 'carol', 'editor'))
+    await failsWith(stores.bob.removeMember(id, 'carol'))
+    await failsWith(stores.carol.setRole(id, 'carol', 'editor'))
+    const err = await failsWith(stores.bob.deleteTrip(id))
+    expect(err.message).toBe('cloud/not-owner')
+    expect((await stores.alice.loadTrip(id)).data.trip.expenses.length).toBeGreaterThan(0) // nothing was deleted
+  })
+
+  it('owner promotes carol, then she can write', async () => {
+    await stores.alice.setRole(id, 'carol', 'editor')
+    const base = await stores.carol.loadTrip(id)
+    const next = JSON.parse(JSON.stringify(base.data)); addExpense(next, 'by-carol')
+    await stores.carol.saveChanges(base, next, 'editor', users.carol)
+    expect((await stores.alice.loadTrip(id)).data.trip.expenses.map(e => e.id)).toContain('by-carol')
+  })
+
+  it('regenerate: revoke old link + new link; revoked link cannot be used', async () => {
+    const fresh = await stores.alice.createInvite(id, 'editor', 'Tokyo', users.alice, [editorInvite.token])
+    await failsWith(stores.dave.joinTrip(id, editorInvite.token, users.dave))
+    await stores.dave.joinTrip(id, fresh.token, users.dave)
+    expect((await stores.alice.loadTrip(id)).trip.roles.dave).toBe('editor')
+  })
+
+  it('trip list is live and includes shared trips', async () => {
+    const lists = []
+    const stop = stores.bob.subscribeTrips('bob', rows => lists.push(rows.map(r => [r.id, r.role])), error => { throw error })
+    await wait(500); stop()
+    expect(lists.at(-1)).toEqual([[id, 'editor']])
+  })
+
+  it('member leaves; owner removes a member; both lose access immediately', async () => {
+    await stores.dave.leaveTrip(id, users.dave)
+    await failsWith(stores.dave.loadTrip(id))
+    await stores.alice.removeMember(id, 'carol')
+    await failsWith(stores.carol.loadTrip(id))
+    await failsWith(stores.carol.saveChanges(await stores.alice.loadTrip(id), data, 'editor', users.carol))
+    expect((await stores.alice.loadTrip(id)).trip.memberUids.sort()).toEqual(['alice', 'bob'])
+    await failsWith(stores.alice.leaveTrip(id, users.alice)) // owner cannot leave
+  })
+
+  it('owner deletes the whole trip including subcollections', async () => {
+    await stores.alice.deleteTrip(id)
+    await failsWith(stores.alice.loadTrip(id))
+    await failsWith(stores.bob.loadTrip(id))
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore()
+      for (const name of ['members', 'expenses', 'people', 'joins', 'invites']) {
+        expect((await firestore.getDocs(firestore.collection(db, 'trips', id, name))).size).toBe(0)
+      }
+    })
+  })
+
+  it('deleting a large trip chunks batches (>499 docs) and removes the trip last', async () => {
+    const big = defaultTrip()
+    for (let i = 0; i < 520; i++) addExpense(big, `x${i}`, i + 1)
+    await stores.alice.createTrip(big, users.alice)
+    expect((await stores.alice.loadTrip(big.trip.id)).data.trip.expenses).toHaveLength(520)
+    await stores.alice.deleteTrip(big.trip.id)
+    await failsWith(stores.alice.loadTrip(big.trip.id))
+  })
+})

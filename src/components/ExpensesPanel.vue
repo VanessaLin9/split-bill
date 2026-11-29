@@ -26,7 +26,7 @@
               {{ formatMoney(expense.amount, expense.currency) }}
             </span>
           </div>
-          <button
+          <button v-if="!readOnly"
             @click="$emit('remove', expense.id)"
             class="text-red-400 hover:text-red-300 p-1"
           >
@@ -77,7 +77,7 @@
 
 <script setup>
 import { formatMoney, splitAmount, toDisplay } from '../lib/money'
-const props = defineProps({ expenses: Array, memberNames: Object, trip: Object, t: Function, grid: Boolean })
+const props = defineProps({ readOnly: Boolean, expenses: Array, memberNames: Object, trip: Object, t: Function, grid: Boolean })
 const approximateTwd = expense => {
   const amount = toDisplay(expense.amountInBase, 'TWD', props.trip)
   return amount === null ? props.t('approximateTwdUnavailable') :

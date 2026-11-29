@@ -1,92 +1,169 @@
 import { getFirebase } from './firebase'
-import { cloudToTrip, tripToCloud } from './cloudTrip'
+import { cloudToTrip, tripToCloud, roleOf, tripFields, sameValue } from './cloudTrip'
+import { makeToken } from './invite'
 
-// Injection keeps Firestore behavior testable without loading the SDK or using a network.
+const equal = sameValue
+const now = () => new Date().toISOString()
+const person = (user, joinedAt = now()) => ({ displayName: user.displayName || '', photoURL: user.photoURL || '', joinedAt })
+const rows = snapshot => snapshot.docs.map(row => ({ id: row.id, data: row.data() }))
+const sortedTrips = (snapshot, uid) => snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id, role: roleOf(doc.data(), uid) }))
+  .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+
+// getClient is injected so every operation can be exercised without the Firebase SDK or network.
 export function createCloudStore(getClient = getFirebase) {
-  const snapshots = new Map()
-  const rowSnapshot = rows => new Map(rows.map(row => [row.id, JSON.stringify(row.data)]))
   async function client() {
     const value = await getClient()
     if (!value) throw new Error('cloud/not-configured')
     return value
   }
-  async function listTrips(uid) {
-    const { db, firestore: f } = await client()
-    const snapshot = await f.getDocs(f.query(f.collection(db, 'trips'), f.where('ownerUid', '==', uid)))
-    return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
-      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  async function commit(f, db, operations, size = 500) {
+    const pending = []
+    for (let i = 0; i < operations.length; i += size) {
+      const batch = f.writeBatch(db)
+      for (const [method, ref, value] of operations.slice(i, i + size)) batch[method](ref, ...(method === 'delete' ? [] : [value]))
+      pending.push(batch.commit())
+    }
+    await Promise.all(pending)
+  }
+  function listen(setup, errCb) {
+    let closed = false, unsubscribe
+    void client().then(({ db, firestore: f }) => { if (!closed) unsubscribe = setup(f, db) })
+      .catch(error => { if (!closed) errCb?.(error) })
+    return () => { closed = true; unsubscribe?.() }
+  }
+  function subscribeTrips(uid, cb, errCb) {
+    return listen((f, db) => f.onSnapshot(f.query(f.collection(db, 'trips'), f.where('memberUids', 'array-contains', uid)),
+      { includeMetadataChanges: true }, snapshot => cb(sortedTrips(snapshot, uid), snapshot.metadata), errCb), errCb)
+  }
+  function subscribeTrip(id, cb, errCb) {
+    return listen((f, db) => {
+      const parent = f.doc(db, 'trips', id), values = {}, metadata = {}, unsubs = []
+      let queued = false, closed = false
+      const emit = () => {
+        queued = false
+        if (closed || !values.trip || !['members', 'expenses', 'people'].every(key => key in values)) return
+        const snapshots = Object.values(metadata)
+        cb({ id, trip: values.trip, members: values.members, expenses: values.expenses,
+          people: values.people, data: cloudToTrip({ id, ...values }), metadata: {
+            hasPendingWrites: snapshots.some(m => m?.hasPendingWrites), fromCache: snapshots.some(m => m?.fromCache),
+          } })
+      }
+      const receive = key => snapshot => {
+        if (closed) return
+        if (key === 'trip' && !snapshot.exists()) {
+          values.trip = null
+          // A cache miss is not proof of deletion; wait for the server result.
+          cb(snapshot.metadata?.fromCache ? { id, missing: true, metadata: snapshot.metadata } : null)
+          return
+        }
+        values[key] = key === 'trip' ? snapshot.data() : rows(snapshot)
+        metadata[key] = snapshot.metadata
+        if (!queued) { queued = true; queueMicrotask(emit) }
+      }
+      unsubs.push(f.onSnapshot(parent, { includeMetadataChanges: true }, receive('trip'), errCb))
+      for (const name of ['members', 'expenses', 'people']) unsubs.push(f.onSnapshot(f.collection(parent, name),
+        { includeMetadataChanges: true }, receive(name), errCb))
+      return () => { closed = true; unsubs.forEach(unsub => unsub()) }
+    }, errCb)
+  }
+  async function getTrip(id) {
+    const { db, firestore: f } = await client(), trip = await f.getDoc(f.doc(db, 'trips', id))
+    return trip.exists() ? trip.data() : null
   }
   async function loadTrip(id) {
-    const { db, firestore: f } = await client()
-    const parent = f.doc(db, 'trips', id)
-    const [trip, members, expenses] = await Promise.all([
-      f.getDoc(parent), f.getDocs(f.collection(parent, 'members')), f.getDocs(f.collection(parent, 'expenses')),
-    ])
+    const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
+    const [trip, members, expenses] = await Promise.all([f.getDoc(parent), ...['members', 'expenses'].map(n => f.getDocs(f.collection(parent, n)))])
     if (!trip.exists()) throw new Error('cloud/trip-not-found')
-    const rows = Object.fromEntries([['members', members], ['expenses', expenses]].map(([name, snapshot]) =>
-      [name, snapshot.docs.map(row => ({ id: row.id, data: row.data() }))]))
-    const data = cloudToTrip({ id, trip: trip.data(), ...rows })
-    snapshots.set(id, { members: rowSnapshot(rows.members), expenses: rowSnapshot(rows.expenses) })
-    return data
+    return { id, trip: trip.data(), members: rows(members), expenses: rows(expenses), data: cloudToTrip({ id, trip: trip.data(), members: rows(members), expenses: rows(expenses) }) }
   }
-  async function saveTrip(data, uid) {
-    const id = data.trip.id
-    try {
-      const { db, firestore: f } = await client()
-      const cloud = tripToCloud(data, uid)
-      const parent = f.doc(db, 'trips', cloud.id)
-      const previous = snapshots.get(id)
-      const next = { members: rowSnapshot(cloud.members), expenses: rowSnapshot(cloud.expenses) }
-      let existing = previous
-      if (!existing) {
-        const collections = await Promise.all(['members', 'expenses'].map(async name => {
-          try {
-            const snapshot = await f.getDocsFromServer(f.collection(parent, name))
-            return [name, new Map(snapshot.docs.map(row => [row.id, null]))]
-          } catch (cause) {
-            // A new parent is not readable yet under ownsTrip(). Let the atomic
-            // write authorize creation; an existing foreign parent still rejects it.
-            if (cause.code !== 'permission-denied') throw cause
-            return [name, new Map()]
-          }
-        }))
-        existing = Object.fromEntries(collections)
-      }
-      const operations = [['set', parent, cloud.trip]]
-      for (const name of ['members', 'expenses']) {
-        for (const row of cloud[name]) {
-          if (!previous || previous[name].get(row.id) !== next[name].get(row.id)) {
-            operations.push(['set', f.doc(parent, name, row.id), row.data])
-          }
-        }
-        for (const oldId of existing[name].keys()) {
-          if (!next[name].has(oldId)) operations.push(['delete', f.doc(parent, name, oldId)])
-        }
-      }
-      // getAfter() rules allow the parent and subdocs in one atomic batch for <=500 operations.
-      // Larger saves span batches; the durable pending mirror retries after a partial failure.
-      for (let index = 0; index < operations.length; index += 500) {
-        const batch = f.writeBatch(db)
-        for (const [operation, ref, value] of operations.slice(index, index + 500)) {
-          if (operation === 'set') batch.set(ref, value)
-          else batch.delete(ref)
-        }
-        await batch.commit()
-      }
-      snapshots.set(id, next)
-    } catch (cause) {
-      // A failed batch may follow committed batches: retry from server ids and rewrite all rows.
-      snapshots.delete(id)
-      throw cause
+  async function createTrip(data, user) {
+    const { db, firestore: f } = await client(), cloud = tripToCloud(data, user.uid), parent = f.doc(db, 'trips', cloud.id)
+    const ops = [['set', parent, cloud.trip], ['set', f.doc(parent, 'people', user.uid), person(user)]]
+    for (const name of ['members', 'expenses']) for (const row of cloud[name]) ops.push(['set', f.doc(parent, name, row.id), row.data])
+    return commit(f, db, ops)
+  }
+  async function saveChanges(previous, data, role, user) {
+    if (!['owner', 'editor'].includes(role)) throw new Error('cloud/read-only')
+    const { db, firestore: f } = await client(), cloud = tripToCloud(data, user.uid), parent = f.doc(db, 'trips', cloud.id)
+    const previousData = previous.data || (Array.isArray(previous.trip?.members) ? previous : cloudToTrip(previous))
+    const before = tripToCloud(previousData, user.uid), changes = {}, ops = []
+    for (const key of tripFields) if (!equal(before.trip[key], cloud.trip[key])) changes[key] = cloud.trip[key]
+    for (const name of ['members', 'expenses']) {
+      const old = new Map(before[name].map(row => [row.id, row.data])), next = new Map(cloud[name].map(row => [row.id, row.data]))
+      for (const [id, value] of next) if (!equal(old.get(id), value)) ops.push(['set', f.doc(parent, name, id), value])
+      for (const id of old.keys()) if (!next.has(id)) ops.push(['delete', f.doc(parent, name, id)])
     }
+    if (ops.length || Object.keys(changes).length) ops.unshift(['update', parent, { ...changes, updatedAt: data.trip.updatedAt }])
+    return commit(f, db, ops)
+  }
+  async function ensurePerson(id, user) {
+    const { db, firestore: f } = await client(), ref = f.doc(db, 'trips', id, 'people', user.uid)
+    const old = await f.getDoc(ref)
+    return f.setDoc(ref, person(user, old.exists() ? old.data().joinedAt : now()))
+  }
+  async function getInvite(id, token) {
+    const { db, firestore: f } = await client(), doc = await f.getDoc(f.doc(db, 'trips', id, 'invites', token))
+    if (!doc.exists() || doc.data().revoked !== false || !['editor', 'viewer'].includes(doc.data().role)) throw new Error('cloud/invalid-link')
+    return { ...doc.data(), token }
+  }
+  async function listInvites(id) {
+    const { db, firestore: f } = await client()
+    return rows(await f.getDocs(f.collection(db, 'trips', id, 'invites'))).map(row => ({ ...row.data, token: row.id }))
+  }
+  async function createInvite(id, role, tripName, user, revoke = []) {
+    if (!['editor', 'viewer'].includes(role)) throw new Error('cloud/invalid-role')
+    const token = makeToken(), value = { role, revoked: false, tripName, createdAt: now(), createdBy: user.uid }
+    const { db, firestore: f } = await client()
+    await commit(f, db, [...revoke.map(token => ['update', f.doc(db, 'trips', id, 'invites', token), { revoked: true }]),
+      ['set', f.doc(db, 'trips', id, 'invites', token), value]])
+    return { ...value, token }
+  }
+  async function revokeInvite(id, token) {
+    const { db, firestore: f } = await client()
+    return f.updateDoc(f.doc(db, 'trips', id, 'invites', token), { revoked: true })
+  }
+  async function joinTrip(id, token, user) {
+    const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
+    try {
+      const trip = await f.getDoc(parent)
+      if (trip.exists() && trip.data().memberUids.includes(user.uid)) return
+    } catch (error) { if (error.code !== 'permission-denied') throw error }
+    const invite = await getInvite(id, token)
+    return commit(f, db, [['set', f.doc(parent, 'joins', user.uid), { token, joinedAt: now() }],
+      ['set', f.doc(parent, 'people', user.uid), person(user)],
+      ['update', parent, { memberUids: f.arrayUnion(user.uid), [`roles.${user.uid}`]: invite.role }]])
+  }
+  async function removeMember(id, uid) {
+    const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
+    const trip = await f.getDoc(parent)
+    if (trip.data().ownerUid === uid) throw new Error('cloud/owner-cannot-leave')
+    return commit(f, db, [['update', parent, { memberUids: f.arrayRemove(uid), [`roles.${uid}`]: f.deleteField() }],
+      ['delete', f.doc(parent, 'people', uid)], ['delete', f.doc(parent, 'joins', uid)]])
+  }
+  async function setRole(id, uid, role) {
+    if (!['editor', 'viewer'].includes(role)) throw new Error('cloud/invalid-role')
+    const { db, firestore: f } = await client()
+    return f.updateDoc(f.doc(db, 'trips', id), { [`roles.${uid}`]: role })
+  }
+  async function deleteTrip(id) {
+    const { db, auth, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
+    // Editors are allowed to delete rows, so verify ownership BEFORE deleting anything.
+    const uid = auth?.currentUser?.uid
+    if (uid && (await f.getDocFromServer(parent)).data()?.ownerUid !== uid) throw new Error('cloud/not-owner')
+    // Authorize every subdocument delete against the still-existing parent.
+    for (const name of ['members', 'expenses', 'people', 'joins', 'invites']) {
+      // Do not delete a parent using an incomplete offline collection cache.
+      const docs = await f.getDocsFromServer(f.collection(parent, name))
+      await commit(f, db, docs.docs.map(row => ['delete', f.doc(parent, name, row.id)]), 499)
+    }
+    await f.deleteDoc(parent)
   }
   async function ensureUserDoc(user) {
     const { db, firestore: f } = await client()
-    await f.setDoc(f.doc(db, 'users', user.uid), {
-      displayName: user.displayName || '', email: user.email || '', photoURL: user.photoURL || '',
-      lastLoginAt: new Date().toISOString(),
-    }, { merge: true })
+    return f.setDoc(f.doc(db, 'users', user.uid), { displayName: user.displayName || '', email: user.email || '',
+      photoURL: user.photoURL || '', lastLoginAt: now() }, { merge: true })
   }
-  return { listTrips, loadTrip, saveTrip, ensureUserDoc }
+  return { subscribeTrips, subscribeTrip, getTrip, loadTrip, createTrip, saveChanges, ensurePerson, getInvite, listInvites,
+    createInvite, revokeInvite, joinTrip, leaveTrip: (id, user) => removeMember(id, user.uid), removeMember, setRole, deleteTrip, ensureUserDoc }
 }
 export const cloudStore = createCloudStore()

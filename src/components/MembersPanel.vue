@@ -9,7 +9,7 @@
       <h2 class="text-lg text-white font-semibold">{{ t('memberManagement') }}</h2>
     </div>
 
-    <div class="flex gap-2 mb-4">
+    <div v-if="!readOnly" class="flex gap-2 mb-4">
       <input
         :value="newMember"
         @input="$emit('update:newMember', $event.target.value)"
@@ -35,7 +35,7 @@
         class="flex items-center justify-between bg-white/10 rounded-lg px-3 py-2 border border-white/10"
       >
         <span class="text-white">{{ member.name }}</span>
-        <button
+        <button v-if="!readOnly"
           @click="$emit('remove-member', member)"
           class="text-red-400 hover:text-red-300 p-1"
         >
@@ -49,6 +49,6 @@
 </template>
 
 <script setup>
-defineProps({ members: Array, newMember: String, t: Function })
+defineProps({ readOnly: Boolean, members: Array, newMember: String, t: Function })
 defineEmits(['update:newMember', 'add-member', 'remove-member'])
 </script>

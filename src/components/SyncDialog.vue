@@ -18,7 +18,7 @@ const props = defineProps({ plan: Object, busy: Boolean, t: Function })
 defineEmits(['choose'])
 const panel = ref(null)
 const messages = { 'needs-upload-prompt': 'uploadPrompt', 'conflict-prompt': 'conflictPrompt', 'new-upload-prompt': 'newUploadPrompt' }
-const choices = computed(() => dialogChoices(props.plan?.type))
+const choices = computed(() => dialogChoices(props.plan?.type).filter(choice => choice.value !== 'overwrite' || props.plan?.canOverwrite !== false))
 let previousFocus
 watch(() => !!props.plan || props.busy, open => {
   if (open) {

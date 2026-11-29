@@ -1,43 +1,44 @@
 import { describe, expect, it } from 'vitest'
-import { defaultTrip, sanitizeV3 } from '../src/lib/storage'
-import { tripToCloud, cloudToTrip, stripUndefined } from '../src/lib/cloudTrip'
-import { getFinalSettlements, getTotal } from '../src/lib/settlement'
+import { defaultTrip } from '../src/lib/storage'
+import { tripToCloud, cloudToTrip, stripUndefined, roleOf } from '../src/lib/cloudTrip'
 
-function fixture() {
-  const data = defaultTrip()
-  const [a, b] = data.trip.members
-  data.trip.name = '首爾 Seoul'
-  data.trip.fxRates = { KRW: { rate: 0.025, source: 'official', officialDate: '2026-11-27', updatedAt: '2026-11-28' } }
-  data.trip.members[0].color = 'blue'
-  data.trip.expenses = [
-    { id: 'z-first', amount: 50000, currency: 'KRW', fxRate: 0.023456789, amountInBase: 1172.839451,
-      fxSource: 'override', paidBy: a.id, sharedWith: [a.id, b.id], description: '餐點', createdAt: '2026-11-28' },
-    { id: 'a-last', amount: 100, currency: 'TWD', fxRate: 1, amountInBase: 100,
-      fxSource: 'base', paidBy: b.id, sharedWith: [a.id, b.id], description: '', createdAt: '2026-11-29' },
-  ]
-  return data
-}
 describe('cloud v3 conversion', () => {
-  it('round trips all v3 fields, extras, member/expense order, currencies and historical rate snapshots', () => {
-    const data = fixture()
-    const cloud = tripToCloud(data, 'owner')
-    expect(cloud.trip).toMatchObject({ ownerUid: 'owner', memberUids: ['owner'], schemaVersion: 3 })
-    // Firestore query order is unrelated to the array order in v3.
-    cloud.members.reverse(); cloud.expenses.reverse()
-    const downloaded = cloudToTrip(cloud)
-    expect(downloaded).toEqual(sanitizeV3(data))
-    expect(downloaded.trip.expenses[0].fxRate).toBe(0.023456789)
-    expect(getTotal(downloaded.trip.expenses)).toEqual(getTotal(data.trip.expenses))
-    expect(getFinalSettlements(downloaded.trip.expenses)).toEqual(getFinalSettlements(data.trip.expenses))
+  it('keeps historical rate snapshots and separates account fields from local data', () => {
+    const data = defaultTrip(), a = data.trip.members[0].id
+    data.trip.expenses = [{ id: 'e', amount: 10, currency: 'KRW', fxRate: 0.024, amountInBase: 0.24,
+      fxSource: 'manual', paidBy: a, sharedWith: [a], createdAt: '2026-01-01' }]
+    const cloud = tripToCloud(data, 'owner'), loaded = cloudToTrip(cloud)
+    expect(cloud.trip).toMatchObject({ ownerUid: 'owner', memberUids: ['owner'], roles: {}, schemaVersion: 3 })
+    expect(cloud.trip).not.toHaveProperty('memberOrder'); expect(cloud.trip).not.toHaveProperty('expenseOrder')
+    expect(loaded.trip).not.toHaveProperty('ownerUid'); expect(loaded.trip).not.toHaveProperty('roles')
+    expect(loaded.trip.expenses[0]).toMatchObject({ fxRate: 0.024, amountInBase: 0.24, fxSource: 'manual' })
+    expect(loaded.trip.members.map(m => m.order)).toEqual([0, 1, 2])
   })
-  it('strips undefined recursively without changing null or mutating input', () => {
-    const data = fixture()
-    data.trip.extra = { absent: undefined, nested: [undefined, { missing: undefined, keep: null }] }
-    data.trip.members[0].absent = undefined
-    const result = tripToCloud(data, 'owner')
-    expect(result.trip.extra).toEqual({ nested: [{ keep: null }] })
-    expect(result.members[0].data).not.toHaveProperty('absent')
-    expect(cloudToTrip(result)).toEqual(stripUndefined(sanitizeV3(data)))
-    expect(data.trip.members[0]).toHaveProperty('absent')
+  it('orders members numerically then by id, expenses by timestamp then id', () => {
+    const data = defaultTrip(), cloud = tripToCloud(data, 'owner')
+    cloud.members = [{ id: 'z', data: { name: 'Z', order: 2 } }, { id: 'b', data: { name: 'B', order: 1 } }, { id: 'a', data: { name: 'A', order: 1 } }]
+    const expense = { amount: 10, paidBy: 'a', sharedWith: ['a'], currency: 'TWD' }
+    cloud.expenses = [{ id: 'z', data: { ...expense, createdAt: '2026' } }, { id: 'b', data: { ...expense, createdAt: '2025' } }, { id: 'a', data: { ...expense, createdAt: '2025' } }]
+    const loaded = cloudToTrip(cloud)
+    expect(loaded.trip.members.map(m => m.id)).toEqual(['a', 'b', 'z'])
+    expect(loaded.trip.expenses.map(e => e.id)).toEqual(['a', 'b', 'z'])
+  })
+  it('loads Phase 2 order arrays and missing roles', () => {
+    const cloud = { id: 'old', trip: { ownerUid: 'o', memberUids: ['o'], memberOrder: ['b', 'a'], expenseOrder: ['z', 'a'] },
+      members: ['a', 'b'].map(id => ({ id, data: { name: id } })),
+      expenses: ['a', 'z'].map(id => ({ id, data: { amount: 1, paidBy: 'a', sharedWith: ['b'] } })) }
+    expect(cloudToTrip(cloud).trip.members.map(m => m.id)).toEqual(['b', 'a'])
+    expect(cloudToTrip(cloud).trip.expenses.map(e => e.id)).toEqual(['z', 'a'])
+    expect(roleOf(cloud.trip, 'o')).toBe('owner'); expect(roleOf(cloud.trip, 'x')).toBe('viewer')
+    expect(roleOf({ ...cloud.trip, roles: { x: 'editor', y: 'viewer' } }, 'x')).toBe('editor')
+  })
+  it('keeps a dangling expense visible after concurrent member removal', () => {
+    const cloud = tripToCloud(defaultTrip(), 'o')
+    cloud.expenses = [{ id: 'e', data: { amount: 1, paidBy: 'deleted', sharedWith: ['deleted'] } }]
+    expect(cloudToTrip(cloud).trip.expenses).toHaveLength(1)
+  })
+  it('strips undefined recursively without mutating input', () => {
+    const data = { absent: undefined, nested: [undefined, { missing: undefined, keep: null }] }
+    expect(stripUndefined(data)).toEqual({ nested: [{ keep: null }] }); expect(data).toHaveProperty('absent')
   })
 })
