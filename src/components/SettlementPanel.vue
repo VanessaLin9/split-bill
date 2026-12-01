@@ -28,7 +28,7 @@
             </svg>
             <span class="font-medium text-sm">{{ t('totalExpenses') }}</span>
           </div>
-          <div class="text-2xl font-bold text-white">{{ money(totalExpenses) }}</div>
+          <div class="text-2xl font-bold text-white">{{ totalLabel }}</div>
         </div>
 
       </div>
@@ -100,6 +100,11 @@ const props = defineProps({ members: Array, expenses: Array, totalExpenses: Numb
 defineEmits(['update:displayCurrency'])
 const effectiveDisplayCurrency = computed(() =>
   toDisplay(0, props.displayCurrency, props.trip) === null ? props.trip.baseCurrency : props.displayCurrency)
+const totalLabel = computed(() => {
+  const amount = money(props.totalExpenses)
+  return effectiveDisplayCurrency.value === 'TWD' && props.expenses.some(expense => expense.currency !== 'TWD')
+    ? props.t('convertedTotal').replace('{amount}', amount) : amount
+})
 const shouldPay = computed(() => roundShares(props.members.map(member =>
   toDisplay(props.expenseBreakdown[member.id] || 0, effectiveDisplayCurrency.value, props.trip)), effectiveDisplayCurrency.value))
 const money = amount => formatMoney(toDisplay(amount, effectiveDisplayCurrency.value, props.trip), effectiveDisplayCurrency.value)

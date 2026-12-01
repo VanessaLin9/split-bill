@@ -6,7 +6,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
         </svg>
       </div>
-      <h2 class="text-lg text-white font-semibold">{{ t('memberManagement') }}</h2>
+      <h2 class="text-lg text-white font-semibold">{{ t('memberManagement') }} · {{ members.length }}</h2>
     </div>
 
     <div v-if="!readOnly" class="flex gap-2 mb-4">
@@ -15,11 +15,11 @@
         @input="$emit('update:newMember', $event.target.value)"
         type="text"
         :placeholder="t('memberName')"
-        class="flex-1 bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+        class="min-w-0 flex-1 bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50"
         @keyup.enter="$emit('add-member')"
       />
       <button
-        @click="$emit('add-member')"
+        :aria-label="t('addMember')" @click="$emit('add-member')"
         class="bg-gradient-to-r from-blue-500 to-indigo-600 text-white px-4 py-2 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all"
       >
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

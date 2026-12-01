@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900 relative overflow-hidden">
+  <div :class="isDesktop ? 'min-h-screen' : 'mobile-shell'" :style="!isDesktop && viewportHeight ? { height: viewportHeight + 'px' } : undefined" class="bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900 relative overflow-hidden">
     <!-- 背景裝飾元素 -->
     <div class="absolute inset-0 overflow-hidden pointer-events-none">
       <div class="absolute -top-20 -right-20 w-40 h-40 bg-gradient-to-r from-blue-500/10 to-indigo-500/10 rounded-full blur-2xl"></div>
@@ -56,100 +56,35 @@
       </div>
     </header>
 
-    <!-- 手機版 Header -->
-    <header v-else class="bg-gradient-to-r from-slate-800/95 via-blue-900/95 to-indigo-900/95 backdrop-blur-xl border-b border-white/10 shadow-xl">
-      <div class="px-4 py-4">
-        <div class="flex justify-between items-center">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 bg-gradient-to-br from-blue-400 via-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shadow-lg">
-              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
-              </svg>
-            </div>
-            <div>
-              <h1 class="text-lg bg-gradient-to-r from-white via-blue-100 to-indigo-200 bg-clip-text text-transparent font-bold">
-                {{ t('title') }}
-              </h1>
-            </div>
-          </div>
-          
-          <div class="flex items-center gap-2">
-            <button
-              @click="toggleLanguage"
-              class="border border-white/20 bg-white/10 text-white hover:bg-white/20 backdrop-blur-sm text-sm px-3 py-2 rounded-lg flex items-center gap-2"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
-              </svg>
-              {{ language === 'zh' ? 'EN' : '中文' }}
-            </button>
-            
-            <button
-              :disabled="readOnly" @click="restoreDefaultSettings"
-              class="border border-white/20 bg-white/10 text-white hover:bg-white/20 backdrop-blur-sm text-sm px-3 py-2 rounded-lg flex items-center gap-2"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-              <span class="hidden sm:inline">{{ t('restoreDefaults') }}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-      <div v-if="auth.configured" class="relative px-4 pb-2">
-        <AuthButton :configured="auth.configured" :user="user" :busy="authStatus === 'loading'" :error="authError" :t="t" @sign-in="auth.signIn" @sign-out="auth.signOut" />
-      </div>
-    </header>
-
-    <TripSwitcher v-if="user" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
-    <p v-if="banner" role="alert" class="relative px-4 py-2 text-amber-200">{{ t(banner) }} <button @click="banner = ''">{{ t('close') }}</button></p>
-    <p v-if="readOnly" class="relative px-4 py-2 text-blue-100 text-xs">{{ t('readOnly') }}</p>
+    <MobileHeader v-else :configured="auth.configured" :user="user" :auth-busy="authStatus === 'loading'"
+      :name="trip.name" :active-id="activeId" :status="syncStatus" :role="role" :read-only="readOnly"
+      :trips="cloudTrips" :busy="syncBusy || !!syncDialog" :language="language" :t="t"
+      @sign-in="auth.signIn" @sign-out="auth.signOut" @language="toggleLanguage"
+      @select="sync.selectTrip" @new="sync.newTrip" @upload="sync.uploadLocal" @rename="renameTrip"
+      @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @restore="restoreDefaultSettings" />
+    <TripSwitcher v-if="isDesktop && user" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
     <JoinDialog v-if="join" :join="join" :busy="authStatus === 'loading'" :t="t" @sign-in="auth.signIn" @join="sync.confirmJoin" @close="sync.closeJoin" @retry="sync.retryJoin" />
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
     <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
-    <OfficialRates :read-only="readOnly" :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="refreshRates(true)" />
+    <OfficialRates v-if="isDesktop" :read-only="readOnly" :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="refreshRates(true)" />
 
-    <!-- 手機版內容 -->
-    <div v-if="!isDesktop" class="flex flex-col h-screen bg-gradient-to-b from-slate-900 via-blue-900 to-indigo-900">
-      <!-- 手機版摘要欄 -->
-      <div class="bg-white/10 backdrop-blur-xl border-b border-white/20 px-4 py-3">
-        <div class="flex justify-between items-center">
-          <div class="text-white">
-            <div class="text-sm text-white/70">{{ t('totalExpenses') }}</div>
-            <div class="text-xl font-bold">{{ formatMoney(totalExpenses, trip.baseCurrency) }}</div>
-          </div>
-          <div class="text-white text-right">
-            <div class="text-sm text-white/70">{{ t('members') }}</div>
-            <div class="text-xl font-bold">{{ members.length }}</div>
-          </div>
-        </div>
+    <!-- Only the middle pane scrolls; nav is a sibling, never an overlay. -->
+    <main v-if="!isDesktop" ref="mobilePage" class="mobile-page flex-1 min-h-0 min-w-0 overflow-y-auto" :aria-label="t(tabs.find(tab => tab.key === activeTab).labelKey)">
+      <div v-if="banner || readOnly || authError || abnormalSync" class="px-4 py-2 text-sm text-blue-100 space-y-1" aria-live="polite">
+        <p v-if="banner" role="alert">{{ t(banner) }} <button class="min-h-11 px-2 underline" @click="banner = ''">{{ t('close') }}</button></p>
+        <p v-if="readOnly">{{ t('readOnly') }}</p>
+        <p v-if="authError" role="alert" class="break-words">{{ t('authError') }} ({{ authError }}) <button class="min-h-11 px-2 underline" @click="auth.signIn">{{ t('signIn') }}</button></p>
+        <p v-if="abnormalSync" :role="syncStatus === 'error' ? 'alert' : 'status'" class="break-words">
+          {{ t(syncStatusKey) }}
+          <template v-if="syncError"> · {{ t('syncErrorDetail') }} ({{ syncError }})</template>
+          <button v-if="syncStatus === 'error'" class="min-h-11 px-2 underline" @click="sync.retry">{{ t('retrySync') }}</button>
+        </p>
       </div>
-
-      <!-- 手機版分頁導航 -->
-      <div class="bg-white/5 border-b border-white/10">
-        <div class="flex justify-around">
-          <button
-            v-for="tab in visibleTabs"
-            :key="tab.key"
-            @click="activeTab = tab.key"
-            :class="[
-              'flex-1 min-w-0 h-14 flex flex-col items-center justify-center gap-1 rounded-none transition-all',
-              activeTab === tab.key
-                ? `${tab.activeClass} text-white border-b-2 ${tab.borderClass}`
-                : 'bg-transparent text-white/70'
-            ]"
-          >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="tab.iconPath" /></svg>
-            <span class="text-[10px] sm:text-xs leading-tight text-center">{{ t(tab.labelKey) }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 分頁內容 -->
-      <div class="flex-1 overflow-hidden p-4">
-        <div class="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 shadow-xl h-full overflow-y-auto">
+      <p v-if="syncBusy && activeId" role="status" class="p-4 text-blue-100">{{ t('cloudLoading') }}</p>
+      <div v-else :key="activeId || 'local'" class="p-3 pb-8">
+        <div :data-page="activeTab" class="min-w-0 bg-white/5 rounded-2xl border border-white/10 shadow-xl">
           <!-- 成員管理頁 -->
           <MembersPanel :read-only="readOnly"
             :key="activeId || 'local'"
@@ -167,6 +102,7 @@
           <!-- 新增花費頁 -->
           <AddExpensePanel :read-only="readOnly"
             v-else-if="activeTab === 'add'"
+            :mobile="true" :rates-loading="ratesLoading" :rate-status="rateStatus" @refresh="refreshRates(true)"
             :members="members"
             :amount="newExpense.amount"
             :currency="newExpense.currency" :trip="trip"
@@ -216,15 +152,37 @@
           />
         </div>
       </div>
-    </div>
+    </main>
+    <nav v-if="!isDesktop" class="mobile-nav shrink-0 relative z-20 bg-slate-900 border-t border-white/10" :aria-label="t('primaryNav')">
+      <div class="flex justify-around">
+        <button
+          v-for="tab in visibleTabs"
+          :key="tab.key"
+          @click="activeTab = tab.key"
+          :aria-current="activeTab === tab.key ? 'page' : undefined"
+          :class="[
+            'flex-1 min-w-0 h-14 flex flex-col items-center justify-center gap-1 rounded-none transition-all',
+            activeTab === tab.key
+              ? `${tab.activeClass} text-white border-t-2 ${tab.borderClass}`
+              : 'bg-transparent text-white/70'
+          ]"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="tab.iconPath" /></svg>
+          <span class="text-[11px] whitespace-nowrap leading-tight text-center">{{ t(tab.labelKey) }}</span>
+        </button>
+      </div>
+    </nav>
 
     <!-- 桌面版內容 -->
-    <div v-else class="p-6">
+    <div v-if="isDesktop" class="p-6">
+      <p v-if="banner" role="alert" class="relative px-4 py-2 text-amber-200">{{ t(banner) }} <button @click="banner = ''">{{ t('close') }}</button></p>
+      <p v-if="readOnly" class="relative px-4 py-2 text-blue-100 text-xs">{{ t('readOnly') }}</p>
+
       <div class="bg-white/10 backdrop-blur-xl border-b border-white/20 px-4 py-3 lg:px-6 lg:py-4">
         <div class="flex justify-between items-center">
           <div class="text-white">
             <div class="text-sm text-white/70">{{ t('totalExpenses') }}</div>
-            <div class="text-xl font-bold">{{ formatMoney(totalExpenses, trip.baseCurrency) }}</div>
+            <div class="text-xl font-bold">{{ totalLabel }}</div>
           </div>
           <div class="text-white text-right">
             <div class="text-sm text-white/70">{{ t('members') }}</div>
@@ -315,6 +273,7 @@ const JoinDialog = defineAsyncComponent(() => import('./components/JoinDialog.vu
 const PeopleDialog = defineAsyncComponent(() => import('./components/PeopleDialog.vue'))
 const ConfirmDialog = defineAsyncComponent(() => import('./components/ConfirmDialog.vue'))
 import AuthButton from './components/AuthButton.vue'
+import MobileHeader from './components/MobileHeader.vue'
 import SyncDialog from './components/SyncDialog.vue'
 import TripSwitcher from './components/TripSwitcher.vue'
 import { useAuth } from './composable/useAuth'
@@ -398,10 +357,18 @@ watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () =>
   if (user.value && activeId.value) refreshRates(false)
 })
 
-const isDesktop = ref(false)
-const activeTab = ref('members')
+const isDesktop = ref(typeof window !== 'undefined' && window.innerWidth >= 1024)
+const activeTab = ref('add')
+const mobilePage = ref(null), viewportHeight = ref(0)
 const canViewMine = computed(() => !!(auth.configured && user.value && activeId.value))
-const visibleTabs = computed(() => tabs.filter(tab => tab.key !== 'mine' || canViewMine.value))
+const visibleTabs = computed(() => tabs.filter(tab =>
+  (tab.key !== 'mine' || canViewMine.value) && (tab.key !== 'add' || !(canViewMine.value && role.value === 'viewer'))))
+watch(visibleTabs, available => {
+  if (!available.some(tab => tab.key === activeTab.value)) activeTab.value = activeTab.value === 'mine' ? 'members' : 'expenses'
+}, { immediate: true })
+watch([activeTab, activeId], () => { if (mobilePage.value) mobilePage.value.scrollTop = 0 })
+const abnormalSync = computed(() => ['loading', 'syncing', 'offline', 'error'].includes(syncStatus.value))
+const syncStatusKey = computed(() => ({ loading: 'cloudLoading', syncing: 'syncing', offline: 'offline', error: 'syncError' })[syncStatus.value])
 watch(() => [canViewMine.value, activeId.value, myClaimId.value], ([visible, id, claim], previous) => {
   if (activeTab.value === 'mine' && (!visible || (previous && (id !== previous[1] || (previous[2] && !claim))))) activeTab.value = 'members'
 })
@@ -411,6 +378,11 @@ function showMembers() {
 }
 
 const totalExpenses = computed(() => getTotal(expenses.value))
+const totalLabel = computed(() => {
+  const amount = formatMoney(totalExpenses.value, trip.value.baseCurrency)
+  return trip.value.baseCurrency === 'TWD' && expenses.value.some(expense => expense.currency !== 'TWD')
+    ? t('convertedTotal').replace('{amount}', amount) : amount
+})
 const perPersonAverage = computed(() => members.value.length ? totalExpenses.value / members.value.length : 0)
 const expenseBreakdown = computed(() => getOwedBreakdown(expenses.value))
 const finalSettlements = computed(() => getFinalSettlements(expenses.value))
@@ -420,9 +392,12 @@ const checkScreenSize = () => {
   isDesktop.value = window.innerWidth >= 1024
 }
 
+const updateViewport = () => { viewportHeight.value = window.visualViewport?.height || 0 }
 onMounted(() => {
   auth.start()
   checkScreenSize()
+  updateViewport()
+  window.visualViewport?.addEventListener('resize', updateViewport)
   window.addEventListener('resize', checkScreenSize)
   refreshRates(false)
 })
@@ -431,6 +406,7 @@ onUnmounted(() => {
   auth.stop()
   sync.stop()
   window.removeEventListener('resize', checkScreenSize)
+  window.visualViewport?.removeEventListener('resize', updateViewport)
 })
 
 // 表單提交
@@ -487,8 +463,7 @@ const restoreDefaultSettings = () => {
 </script>
 
 <style scoped>
-/* Vue 特有的樣式綁定 */
-.tab-icon {
-  transition: all 0.2s ease;
-}
+.mobile-shell { height: 100vh; height: 100svh; height: 100dvh; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.mobile-page { overscroll-behavior-y: contain; scroll-padding-block: 1rem 5rem; }
+.mobile-nav { padding-bottom: env(safe-area-inset-bottom); }
 </style>

@@ -82,6 +82,6 @@ describe('simplified currency UI', () => {
   })
 
   it('defines five mobile tabs including the conditional account tab', () => {
-    expect(tabs.map(tab => tab.key)).toEqual(['members', 'add', 'expenses', 'settlement', 'mine'])
+    expect(tabs.map(tab => tab.key)).toEqual(['add', 'expenses', 'settlement', 'members', 'mine'])
   })
 })
