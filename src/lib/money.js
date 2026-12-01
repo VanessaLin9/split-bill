@@ -9,9 +9,12 @@ export function roundToCurrency(amount, code) {
 
 export function formatMoney(amount, code, locale = 'zh-TW') {
   if (!(code in CURRENCIES)) throw new Error('Unsupported currency')
-  return new Intl.NumberFormat(locale, { style: 'currency', currency: code,
+  const formatter = new Intl.NumberFormat(locale, { style: 'currency', currency: code,
     minimumFractionDigits: CURRENCIES[code], maximumFractionDigits: CURRENCIES[code] })
-    .format(roundToCurrency(amount, code))
+  const rounded = roundToCurrency(amount, code)
+  // zh-TW otherwise abbreviates TWD to '$', which is ambiguous in mixed-currency lists.
+  return code === 'TWD' ? formatter.formatToParts(rounded).map(part => part.type === 'currency' ? 'NT$' : part.value).join('') :
+    formatter.format(rounded)
 }
 
 export function splitAmount(amount, n, code) {

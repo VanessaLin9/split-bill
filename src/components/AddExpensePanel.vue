@@ -9,7 +9,7 @@
       <h2 class="text-lg text-white font-semibold ">{{ t('addExpense') }}</h2>
     </div>
 
-    <div class="space-y-4">
+    <fieldset :disabled="readOnly" class="space-y-4">
       <div>
         <label class="block text-white/90 text-sm mb-2 text-left">{{ t('amount') }}</label>
         <input
@@ -74,7 +74,7 @@
 
       <button
         @click="$emit('submit')"
-        :disabled="rate === null"
+        :disabled="readOnly || rate === null"
         class="w-full bg-gradient-to-r from-purple-500 to-pink-600 text-white py-3 rounded-lg font-semibold hover:from-purple-600 hover:to-pink-700 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -82,7 +82,7 @@
         </svg>
         {{ t('addExpenseButton') }}
       </button>
-    </div>
+    </fieldset>
   </div>
 </template>
 
@@ -90,7 +90,7 @@
 import { computed } from 'vue'
 import { getOfficialRate } from '../lib/fx'
 import { CURRENCIES, SUPPORTED_CURRENCIES } from '../config/currencies'
-const props = defineProps({ members: Array, amount: [Number, String], paidBy: String, description: String, sharedWith: Array, currency: String, trip: Object, t: Function })
+const props = defineProps({ readOnly: Boolean, members: Array, amount: [Number, String], paidBy: String, description: String, sharedWith: Array, currency: String, trip: Object, t: Function })
 const rate = computed(() => getOfficialRate(props.currency, props.trip))
 defineEmits(['update:amount', 'update:paidBy', 'update:description', 'update:currency', 'toggle-participant', 'submit'])
 </script>

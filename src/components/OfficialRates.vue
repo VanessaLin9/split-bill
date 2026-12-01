@@ -4,7 +4,7 @@
       <span>{{ t('referenceRates') }}</span>
       <span v-for="entry in rates" :key="entry.code">1 {{ entry.code }} = {{ Number(entry.rate.toPrecision(5)) }} {{ trip.baseCurrency }}</span>
       <span v-if="updatedDate">{{ t('updatedAt') }}: {{ updatedDate }}</span>
-      <button :disabled="loading" @click="$emit('refresh')" class="underline hover:text-white disabled:opacity-50">
+      <button :disabled="loading || readOnly" @click="$emit('refresh')" class="underline hover:text-white disabled:opacity-50">
         {{ t(loading ? 'loadingRates' : 'refreshRates') }}
       </button>
     </div>
@@ -16,7 +16,7 @@
 import { computed } from 'vue'
 import { SUPPORTED_CURRENCIES } from '../config/currencies'
 import { getOfficialRate } from '../lib/fx'
-const props = defineProps({ trip: Object, t: Function, loading: Boolean, status: String })
+const props = defineProps({ readOnly: Boolean, trip: Object, t: Function, loading: Boolean, status: String })
 defineEmits(['refresh'])
 const rates = computed(() => SUPPORTED_CURRENCIES
   .filter(code => code !== props.trip.baseCurrency && getOfficialRate(code, props.trip) !== null)

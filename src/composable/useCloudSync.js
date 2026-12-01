@@ -1,183 +1,256 @@
-import { ref, watch } from 'vue'
-import { defaultTrip, makeId, sanitizeV3 } from '../lib/storage'
-import { cloudStore } from '../lib/cloudStore'
+import { watch } from 'vue'
+import { cloudSyncState } from './cloudSyncState'
+import { defaultTrip, makeId } from '../lib/storage'
+import { lazyCloudStore } from '../lib/lazyCloudStore'
+import { roleOf, sameValue } from '../lib/cloudTrip'
 import { planLogin } from '../lib/loginPlan'
+import { parseJoinHash } from '../lib/invite'
 
 const clone = value => JSON.parse(JSON.stringify(value))
-export const mirrorKey = (uid, id) => `split-bill:cloud:${uid}:${id}`
-const catalogKey = uid => `split-bill:cloud-index:${uid}`
+const equal = sameValue
 const selectedKey = uid => `split-bill:cloud-selected:${uid}`
+const joinKey = 'split-bill:pending-join'
+const editableMember = member => member && Object.fromEntries(Object.entries(member).filter(([key]) => key !== 'claimedBy'))
 
-export function useCloudSync(auth, source, { store = cloudStore, storage = globalThis.localStorage, delay = 600 } = {}) {
-  const trips = ref([])
-  const activeId = ref('')
-  const status = ref('local')
-  const error = ref('')
-  const dialog = ref(null)
-  const busy = ref(false)
-  const working = new Map()
-  const volatile = new Map() // Keep edits in memory when browser storage is full or unavailable.
-  let epoch = 0
-  let timer
-  let owner
-  let localOnly = false
-  const read = key => { try { return JSON.parse(storage.getItem(key)) } catch { return null } }
-  function put(key, value) { storage.setItem(key, JSON.stringify(value)) }
-  const mirror = (uid, id) => volatile.get(mirrorKey(uid, id)) || read(mirrorKey(uid, id))
+export function useCloudSync(auth, source, { store = lazyCloudStore, storage = globalThis.localStorage,
+  session = globalThis.sessionStorage, location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user) } = {}) {
+  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId } = state
+  let user, epoch = 0, selection = 0, stopList, stopTrip, baseline, snapshot, listenerError = false, initialized = false, listFailed = false
+  const overlays = new Map()
+  let revision = 0, joinGeneration = 0
+  let pending
+  try { pending = parseJoinHash(location?.hash) || JSON.parse(session?.getItem(joinKey) || 'null') } catch { pending = null }
+  if (pending && !parseJoinHash(`#join=${pending.tripId}.${pending.token}`)) pending = null
+  if (location?.hash?.startsWith('#join=')) {
+    if (!pending) join.value = { state: 'invalid' }
+    try { if (pending) session?.setItem(joinKey, JSON.stringify(pending)) } catch { /* memory survives popup login */ }
+    history?.replaceState(null, '', `${location.pathname}${location.search || ''}`)
+  }
+  if (pending) join.value = { state: auth.configured ? 'logged-out' : 'unconfigured', ...pending }
   function fail(cause) { error.value = cause.code || cause.message || String(cause); status.value = 'error' }
-  function remember(data, uid) {
-    const rows = read(catalogKey(uid)) || []
-    const next = [{ id: data.trip.id, name: data.trip.name, updatedAt: data.trip.updatedAt }, ...rows.filter(row => row.id !== data.trip.id)]
-    put(catalogKey(uid), next)
-    if (owner?.uid === uid) trips.value = next
+  function metaStatus(meta = {}) {
+    if (status.value === 'error' && error.value) return
+    status.value = meta.fromCache && (globalThis.navigator?.onLine === false || listenerError) ? 'offline' :
+      meta.hasPendingWrites ? 'syncing' : 'synced'
   }
-  function schedule(data) {
-    const key = mirrorKey(owner.uid, data.trip.id)
-    const entry = { data, pending: true }
-    volatile.set(key, entry)
-    try {
-      remember(data, owner.uid)
-      put(key, entry)
-      volatile.delete(key)
-      status.value = globalThis.navigator?.onLine === false ? 'error' : 'syncing'
-      clearTimeout(timer)
-      timer = setTimeout(retryWrites, delay)
-    } catch (cause) { fail(cause) }
+  function local() {
+    ++selection; stopTrip?.(); stopTrip = null; baseline = snapshot = null; overlays.clear()
+    activeId.value = ''; tripDoc.value = null; people.value = []; claimRows.value = []; role.value = 'owner'
+    source.endCloudSession(); source.setReadOnly(false); status.value = 'local'; busy.value = false
   }
-  // One serialized writer per account/trip. A newer edit cannot be marked synced by an older request.
-  function flush(uid, id) {
-    const key = mirrorKey(uid, id)
-    if (working.has(key)) return working.get(key)
-    const run = (async () => {
-      try {
-        let entry = mirror(uid, id)
-        while (entry?.pending) {
-          await store.saveTrip(entry.data, uid)
-          const latest = mirror(uid, id)
-          if (JSON.stringify(latest?.data) === JSON.stringify(entry.data)) {
-            remember(entry.data, uid)
-            put(key, { data: entry.data, pending: false })
-            volatile.delete(key)
-            break
-          }
-          entry = latest
-        }
-        if (owner?.uid === uid && activeId.value === id) { status.value = 'synced'; error.value = '' }
-      } catch (cause) {
-        if (owner?.uid === uid && !localOnly) fail(cause)
-      } finally { working.delete(key) }
-    })()
-    working.set(key, run)
-    return run
+  function fallback(reason, id = activeId.value) {
+    if (reason) banner.value = reason
+    trips.value = trips.value.filter(trip => trip.id !== id)
+    local()
+    if (trips.value.length) void selectTrip(trips.value[0].id)
   }
-  function retryWrites() {
-    if (!owner || localOnly) return
-    const ids = new Set((read(catalogKey(owner.uid)) || []).map(row => row.id))
-    for (const [key, entry] of volatile) if (key === mirrorKey(owner.uid, entry.data.trip.id)) ids.add(entry.data.trip.id)
-    for (const id of ids) if (mirror(owner.uid, id)?.pending) void flush(owner.uid, id)
+  function overlayChanges(before, next, revision) {
+    for (const key of Object.keys(next.trip)) {
+      if (['members', 'expenses'].includes(key)) {
+        const old = new Map(before.trip[key].map(row => [row.id, row])), rows = new Map(next.trip[key].map(row => [row.id, row]))
+        const comparable = row => key === 'members' ? editableMember(row) : row
+        for (const id of new Set([...old.keys(), ...rows.keys()])) if (!equal(comparable(old.get(id)), comparable(rows.get(id)))) overlays.set(`${key}/${id}`, { value: rows.get(id) || null, revision })
+      } else if (!equal(before.trip[key], next.trip[key])) overlays.set(key, { value: next.trip[key], revision })
+    }
   }
-  function activate(data, token) {
-    if (token !== epoch) return
-    localOnly = false
-    activeId.value = data.trip.id
-    source.setCloudTrip(data, schedule)
-    try { storage.setItem(selectedKey(owner.uid), data.trip.id) } catch (cause) { fail(cause); return }
-    status.value = globalThis.navigator?.onLine === false ? 'error' :
-      mirror(owner.uid, data.trip.id)?.pending ? 'syncing' : 'synced'
+  function applyOverlays(data) {
+    const value = clone(data)
+    for (const [key, entry] of overlays) {
+      let desired = entry.value
+      const [name, id] = key.split('/')
+      const actual = id ? value.trip[name].find(row => row.id === id) || null : value.trip[name]
+      // Claims come exclusively from snapshots, including while a rename is pending.
+      if (name === 'members' && desired) desired = { ...editableMember(desired), ...(actual?.claimedBy ? { claimedBy: actual.claimedBy } : {}) }
+      if (equal(actual, desired)) { overlays.delete(key); continue }
+      if (id) {
+        const index = value.trip[name].findIndex(row => row.id === id)
+        if (!desired) value.trip[name] = value.trip[name].filter(row => row.id !== id)
+        else if (index < 0) value.trip[name].push(desired)
+        else value.trip[name][index] = desired
+      } else value.trip[name] = desired
+    }
+    return value
+  }
+  function write(data) {
+    if (!baseline || role.value === 'viewer') return
+    const previous = clone(baseline), token = selection, account = user
+    const writeRevision = ++revision
+    overlayChanges(previous, data, writeRevision); baseline = clone(data)
+    status.value = globalThis.navigator?.onLine === false ? 'offline' : 'syncing'; error.value = ''
+    // Do not wait for server acknowledgement: Firestore queues writes in its persistent cache.
+    void store.saveChanges(previous, data, role.value, account).then(() => {
+      if (token !== selection) return
+      // An acknowledged write must not mask a later remote value, even if listener
+      // coalescing or normalization meant we never observed an identical echo.
+      for (const [key, entry] of overlays) if (entry.revision === writeRevision) overlays.delete(key)
+    }).catch(cause => {
+      if (token !== selection) return
+      for (const [key, entry] of overlays) if (entry.revision === writeRevision) overlays.delete(key)
+      fail(cause)
+      if (snapshot) { baseline = applyOverlays(snapshot.data); source.setCloudTrip(baseline, write) }
+    })
   }
   async function selectTrip(id) {
-    if (!owner || busy.value) return
-    const token = epoch
-    const uid = owner.uid
-    busy.value = true; error.value = ''
-    const cached = mirror(uid, id)
-    try {
-      if (cached?.data) activate(sanitizeV3(cached.data), token)
-      // Pending local edits take precedence over a possibly older server response.
-      const remote = cached?.pending ? cached.data : await store.loadTrip(id)
-      if (token !== epoch) return
-      const pending = mirror(uid, id)?.pending
-      const data = pending ? mirror(uid, id).data : remote
-      if (!pending) put(mirrorKey(uid, id), { data, pending: false })
-      activate(data, token)
-      retryWrites()
-    } catch (cause) { if (token === epoch) fail(cause) }
-    finally { if (token === epoch) busy.value = false }
+    if (!user || !id) return
+    const token = ++selection, account = user
+    stopTrip?.(); overlays.clear(); baseline = snapshot = null; listenerError = false
+    activeId.value = id; people.value = []; claimRows.value = []; tripDoc.value = null; busy.value = true; error.value = ''; status.value = 'syncing'
+    source.setReadOnly(true)
+    try { storage.setItem(selectedKey(account.uid), id) } catch (cause) { fail(cause) }
+    let ensured = false
+    stopTrip = store.subscribeTrip(id, value => {
+      if (token !== selection) return
+      if (!value) { fallback('tripDeleted', id); return }
+      if (value.missing) {
+        status.value = globalThis.navigator?.onLine === false ? 'offline' : 'syncing'
+        busy.value = status.value !== 'offline'
+        return
+      }
+      if (!value.trip.memberUids?.includes(account.uid)) { fallback('tripRemoved', id); return }
+      snapshot = value; tripDoc.value = value.trip; role.value = roleOf(value.trip, account.uid)
+      claimRows.value = value.data.trip.members
+      people.value = (value.trip.memberUids || []).map(uid => ({ uid, ...(value.people?.find(row => row.id === uid)?.data || {}), role: roleOf(value.trip, uid) }))
+      baseline = applyOverlays(value.data)
+      source.setCloudTrip(baseline, write); source.setReadOnly(role.value === 'viewer')
+      busy.value = false; metaStatus(value.metadata)
+      if (!ensured) { ensured = true; void store.ensurePerson(id, account).catch(cause => { if (token === selection) fail(cause) }) }
+    }, cause => {
+      if (token !== selection) return
+      busy.value = false; listenerError = true
+      if (cause.code === 'permission-denied') fallback('tripRemoved', id)
+      else if (snapshot) { error.value = ''; status.value = 'offline' }
+      else fail(cause)
+    })
   }
-  function upload(data, asNew = false) {
-    const value = clone(data)
-    if (asNew) {
-      value.trip.id = makeId()
-      value.trip.createdAt = new Date().toISOString()
-    }
+  async function upload(data, asNew = false) {
+    if (!user || busy.value) return
+    const value = clone(data), token = epoch, account = user
+    if (asNew) { value.trip.id = makeId(); value.trip.createdAt = new Date().toISOString() }
     value.trip.updatedAt = new Date().toISOString()
-    activate(value, epoch)
-    schedule(value)
+    // A new trip can be opened from its optimistic cache snapshot while commit is pending offline.
+    if (!trips.value.some(row => row.id === value.trip.id)) {
+      const saving = store.createTrip(value, account)
+      void saving.catch(cause => { if (token === epoch) fail(cause) })
+      await selectTrip(value.trip.id)
+    } else {
+      const existing = trips.value.find(row => row.id === value.trip.id)
+      if (existing.ownerUid !== account.uid) { fail(new Error('cloud/read-only')); return }
+      busy.value = true
+      try {
+        const previous = await store.loadTrip(value.trip.id)
+        if (token !== epoch) return
+        void store.saveChanges(previous, value, 'owner', account).catch(cause => { if (token === epoch) fail(cause) })
+        await selectTrip(value.trip.id)
+      } catch (cause) { if (token === epoch) { busy.value = false; fail(cause) } }
+    }
   }
   async function choose(choice) {
-    if (!owner || busy.value || !dialog.value) return
+    if (!user || busy.value || !dialog.value) return
     const plan = dialog.value
+    if (choice === 'overwrite' && !plan.canOverwrite) return
     dialog.value = null
-    if (choice === 'later') { localOnly = true; clearTimeout(timer); error.value = ''; status.value = 'local'; return }
+    if (choice === 'later') { status.value = 'local'; return }
     if (choice === 'cloud' || choice === 'skip') await selectTrip(plan.id)
-    else upload(source.getLocalTrip(), choice === 'new')
+    else await upload(source.getLocalTrip(), choice === 'new')
   }
-  async function login(user) {
-    const token = ++epoch
-    clearTimeout(timer)
-    owner = user
-    localOnly = false
-    source.endCloudSession()
-    trips.value = []; activeId.value = ''; dialog.value = null; error.value = ''; busy.value = false
-    if (!user) { status.value = 'local'; return }
-    status.value = 'loading'; busy.value = true
-    void store.ensureUserDoc(user).catch(cause => { if (token === epoch && !localOnly) fail(cause) })
-    let rows
+  async function prepareJoin(token) {
+    if (!pending) return
+    const generation = ++joinGeneration
+    dialog.value = null
+    if (!auth.configured) { join.value = { ...pending, state: 'unconfigured' }; return }
+    if (!user) { join.value = { ...pending, state: 'logged-out' }; return }
+    join.value = { ...pending, state: 'loading' }
     try {
-      rows = await store.listTrips(user.uid)
-      if (token !== epoch) return
-      // Include unfinished uploads even if the server has not received their parent doc yet.
-      const pending = (read(catalogKey(user.uid)) || []).filter(row => mirror(user.uid, row.id)?.pending)
-      rows = [...rows, ...pending.filter(row => !rows.some(server => server.id === row.id))]
-      put(catalogKey(user.uid), rows)
-    } catch (cause) {
-      if (token !== epoch) return
-      rows = read(catalogKey(user.uid)) || []
-      if (!rows.length) { fail(cause); busy.value = false; return }
-      fail(cause)
-    }
-    if (token !== epoch) return
-    trips.value = rows
-    busy.value = false
-    let lastSelected
-    try { lastSelected = storage.getItem(selectedKey(user.uid)) } catch (cause) { fail(cause) }
-    const plan = planLogin({ local: source.getLocalTrip(), cloudTrips: rows, lastSelected })
-    if (plan.type === 'create-empty') upload(defaultTrip())
-    else if (plan.type === 'use-cloud') await selectTrip(plan.id)
-    else { dialog.value = plan; status.value = 'local' }
-    retryWrites()
+      // Existing members can open the trip even when their old invite was revoked.
+      let existing = trips.value.find(row => row.id === pending.tripId)
+      if (!existing) {
+        try { existing = await store.getTrip(pending.tripId) }
+        catch (cause) { if (cause.code !== 'permission-denied') throw cause }
+      }
+      if (token !== epoch || generation !== joinGeneration || !pending) return
+      if (existing?.memberUids?.includes(user.uid)) { const id = pending.tripId; closeJoin(); await selectTrip(id); return }
+      const invite = await store.getInvite(pending.tripId, pending.token)
+      if (token === epoch && generation === joinGeneration && pending) join.value = { ...pending, ...invite, state: 'confirm' }
+    } catch (cause) { if (token === epoch && generation === joinGeneration && pending) join.value = { ...pending, state: joinError(cause), code: cause.code || cause.message } }
   }
-  function newTrip() { if (owner && !busy.value && !dialog.value) upload(defaultTrip()) }
-  function retry() {
+  function joinError(cause) {
+    return (cause.code || cause.message) === 'cloud/link-expired' ? 'expired' :
+      cause.code === 'permission-denied' ? 'denied' :
+      globalThis.navigator?.onLine === false || ['unavailable', 'deadline-exceeded'].includes(cause.code) ? 'offline' : 'invalid'
+  }
+  function closeJoin() {
+    ++joinGeneration; pending = null; join.value = null
+    try { session?.removeItem(joinKey) } catch { /* optional browser storage */ }
+  }
+  async function confirmJoin() {
+    if (!user || join.value?.state !== 'confirm') return
+    const request = pending, token = epoch, account = user
+    join.value = { ...join.value, state: 'joining' }
+    try {
+      await store.joinTrip(request.tripId, request.token, account)
+      if (token !== epoch) return
+      closeJoin(); await selectTrip(request.tripId)
+    } catch (cause) { if (token === epoch) join.value = { ...request, state: joinError(cause), code: cause.code || cause.message } }
+  }
+  function login(account) {
+    const token = ++epoch, skipMigration = !!pending || !!join.value
+    stopList?.(); local(); user = account; trips.value = []; dialog.value = null; error.value = ''; initialized = false; listFailed = false
+    if (!account || !auth.configured) { if (pending) void prepareJoin(token); return }
+    void store.ensureUserDoc(account).catch(cause => { if (token === epoch) fail(cause) })
+    if (pending) void prepareJoin(token)
+    stopList = store.subscribeTrips(account.uid, (rows, metadata = {}) => {
+      if (token !== epoch) return
+      trips.value = rows
+      if (activeId.value && !metadata.fromCache && !rows.some(row => row.id === activeId.value) && snapshot) { fallback('tripUnavailable'); return }
+      if (initialized) return
+      // An empty cache says nothing about trips not downloaded on this device yet.
+      if (!rows.length && metadata.fromCache) { status.value = globalThis.navigator?.onLine === false ? 'offline' : 'syncing'; return }
+      initialized = true
+      if (skipMigration) return
+      let lastSelected
+      try { lastSelected = storage.getItem(selectedKey(account.uid)) } catch { /* selection is optional */ }
+      const plan = planLogin({ local: source.getLocalTrip(), cloudTrips: rows, lastSelected, uid: account.uid })
+      if (plan.type === 'create-empty') void upload(defaultTrip())
+      else if (plan.type === 'use-cloud') void selectTrip(plan.id)
+      else { dialog.value = plan; status.value = 'local' }
+    }, cause => { if (token === epoch) { listFailed = true; fail(cause) } })
+  }
+  async function leave() {
+    if (!user || !activeId.value || role.value === 'owner') return
+    const id = activeId.value, token = epoch
+    try { await store.leaveTrip(id, user); if (token === epoch && activeId.value === id) fallback('', id) } catch (cause) { if (token === epoch) fail(cause) }
+  }
+  async function changeClaim(method, target) {
+    if (!user || !activeId.value || !snapshot) return false
+    if (method === 'unclaimMember' && target !== user.uid && role.value !== 'owner') return false
+    const token = selection, id = activeId.value, account = user
     error.value = ''
-    if (!owner) return
-    if (localOnly) status.value = 'local'
-    else if (!activeId.value && !dialog.value) startLogin(owner)
-    else if (activeId.value) { status.value = 'syncing'; void selectTrip(activeId.value); retryWrites() }
+    if (banner.value === 'claimFailed') banner.value = ''
+    try {
+      await store[method](id, target, ...(method === 'claimMember' ? [account] : []))
+      if (token === selection) metaStatus(snapshot?.metadata)
+      return true
+    } catch (cause) {
+      if (token === selection) { fail(cause); banner.value = 'claimFailed' }
+      return false
+    }
   }
-  function startLogin(user) {
-    const token = epoch + 1
-    void login(user).catch(cause => { if (token === epoch) { busy.value = false; fail(cause) } })
+  async function deleteActiveTrip() {
+    if (!user || !activeId.value || role.value !== 'owner') return
+    const id = activeId.value, token = epoch
+    try { await store.deleteTrip(id); if (token === epoch && activeId.value === id) fallback('', id) } catch (cause) { if (token === epoch) fail(cause) }
   }
-  const unwatch = watch(auth.user, startLogin, { immediate: true, flush: 'sync' })
-  const online = () => { if (owner) retry() }
-  const offline = () => { if (owner && activeId.value) status.value = 'error' }
-  globalThis.window?.addEventListener('online', online)
-  globalThis.window?.addEventListener('offline', offline)
+  function retry() { error.value = ''; if (listFailed && user) login(user); else if (activeId.value) void selectTrip(activeId.value) }
+  const unwatch = watch(auth.user, login, { immediate: true, flush: 'sync' })
+  const online = () => { if (snapshot) { listenerError = false; metaStatus(snapshot.metadata) } }
+  const offline = () => { if (activeId.value) status.value = 'offline' }
+  globalThis.window?.addEventListener('online', online); globalThis.window?.addEventListener('offline', offline)
   function stop() {
-    ++epoch; clearTimeout(timer); unwatch()
-    globalThis.window?.removeEventListener('online', online)
-    globalThis.window?.removeEventListener('offline', offline)
+    ++epoch; ++selection; unwatch(); stopList?.(); stopTrip?.(); source.endCloudSession()
+    globalThis.window?.removeEventListener('online', online); globalThis.window?.removeEventListener('offline', offline)
   }
-  return { trips, activeId, status, error, dialog, busy, choose, selectTrip, newTrip, retry, stop }
+  return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claims, myClaimId, choose, selectTrip,
+    claimMember: memberId => changeClaim('claimMember', memberId), unclaimMember: uid => changeClaim('unclaimMember', uid),
+    newTrip: () => upload(defaultTrip()), uploadLocal: () => upload(source.getLocalTrip(), true), retry, stop,
+    confirmJoin, closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
 }
