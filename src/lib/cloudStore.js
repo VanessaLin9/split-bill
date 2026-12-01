@@ -101,10 +101,16 @@ export function createCloudStore(getClient = getFirebase) {
     const old = await f.getDoc(ref)
     return f.setDoc(ref, person(user, old.exists() ? old.data().joinedAt : now()))
   }
+  function normalizeInvite(value, token) {
+    const expiresAt = value.expiresAt?.toMillis() ?? null
+    return { ...value, token, expiresAt, expired: expiresAt !== null && expiresAt <= Date.now() }
+  }
   async function getInvite(id, token) {
     const { db, firestore: f } = await client(), doc = await f.getDoc(f.doc(db, 'trips', id, 'invites', token))
     if (!doc.exists() || doc.data().revoked !== false || !['editor', 'viewer'].includes(doc.data().role)) throw new Error('cloud/invalid-link')
-    return { ...doc.data(), token }
+    const invite = normalizeInvite(doc.data(), token)
+    if (invite.expired) throw new Error('cloud/link-expired')
+    return invite
   }
   async function listInvites(id, user, role) {
     const { db, auth, firestore: f } = await client()
@@ -119,12 +125,14 @@ export function createCloudStore(getClient = getFirebase) {
     if (!['owner', 'editor'].includes(role)) throw new Error('cloud/read-only')
     const collection = f.collection(db, 'trips', id, 'invites')
     const query = role === 'owner' ? collection : f.query(collection, f.where('createdBy', '==', user.uid))
-    return rows(await f.getDocs(query)).map(row => ({ ...row.data, token: row.id }))
+    return rows(await f.getDocs(query)).map(row => normalizeInvite(row.data, row.id))
   }
-  async function createInvite(id, role, tripName, user, revoke = []) {
+  async function createInvite(id, role, tripName, user, revoke = [], expiresInDays = 7) {
     if (!['editor', 'viewer'].includes(role)) throw new Error('cloud/invalid-role')
-    const token = makeToken(), value = { role, revoked: false, tripName, createdAt: now(), createdBy: user.uid }
+    if (![1, 7, 30, null].includes(expiresInDays)) throw new Error('cloud/invalid-expiry')
     const { db, firestore: f } = await client()
+    const token = makeToken(), value = { role, revoked: false, tripName, createdAt: now(), createdBy: user.uid,
+      expiresAt: expiresInDays === null ? null : f.Timestamp.fromMillis(Date.now() + expiresInDays * 86400000) }
     // The rules enforce creation permissions. Check regeneration targets as well so an
     // editor never submits someone else's tokens, even with a stale dialog list.
     if (revoke.length) {
@@ -139,7 +147,7 @@ export function createCloudStore(getClient = getFirebase) {
     }
     await commit(f, db, [...revoke.map(token => ['update', f.doc(db, 'trips', id, 'invites', token), { revoked: true }]),
       ['set', f.doc(db, 'trips', id, 'invites', token), value]])
-    return { ...value, token }
+    return normalizeInvite(value, token)
   }
   async function revokeInvite(id, token) {
     const { db, firestore: f } = await client()
@@ -152,9 +160,18 @@ export function createCloudStore(getClient = getFirebase) {
       if (trip.exists() && trip.data().memberUids.includes(user.uid)) return
     } catch (error) { if (error.code !== 'permission-denied') throw error }
     const invite = await getInvite(id, token)
-    return commit(f, db, [['set', f.doc(parent, 'joins', user.uid), { token, joinedAt: now() }],
-      ['set', f.doc(parent, 'people', user.uid), person(user)],
-      ['update', parent, { memberUids: f.arrayUnion(user.uid), [`roles.${user.uid}`]: invite.role }]])
+    try {
+      await commit(f, db, [['set', f.doc(parent, 'joins', user.uid), { token, joinedAt: now() }],
+        ['set', f.doc(parent, 'people', user.uid), person(user)],
+        ['update', parent, { memberUids: f.arrayUnion(user.uid), [`roles.${user.uid}`]: invite.role }]])
+    } catch (error) {
+      if (error.code === 'permission-denied') {
+        // Expiry can pass between the preview and the server's authorization check.
+        try { await getInvite(id, token) }
+        catch (cause) { if (cause.message === 'cloud/link-expired') throw cause }
+      }
+      throw error
+    }
   }
   async function claimMember(id, memberId, user) {
     const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)

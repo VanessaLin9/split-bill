@@ -2,13 +2,13 @@
 // Run from repo root:  npm run test:rules   (no Firebase login or project needed). Not part of `npm test`.
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { readFileSync } from 'node:fs'
-import { doc, setDoc, getDoc, getDocs, collection, writeBatch, updateDoc, deleteDoc, query, where, arrayUnion, arrayRemove, deleteField } from 'firebase/firestore'
+import { doc, setDoc, getDoc, getDocs, collection, writeBatch, updateDoc, deleteDoc, query, where, arrayUnion, arrayRemove, deleteField, Timestamp } from 'firebase/firestore'
 import assert from 'node:assert'
 const env = await initializeTestEnvironment({ projectId: 'demo-split-bill', firestore: { host: process.env.FIRESTORE_EMULATOR_HOST?.split(':')[0] || '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8085), rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8') } })
 let pass = 0
 const t = async (name, fn) => { try { await fn(); pass++; console.log('ok  ', name) } catch (e) { console.log('FAIL', name, e.message.slice(0,300)); process.exitCode = 1 } }
 const db = uid => env.authenticatedContext(uid).firestore()
-const [alice, bob, carol, dave, eve, zed, fay] = ['alice','bob','carol','dave','eve','zed','fay'].map(db)
+const [alice, bob, carol, dave, eve, zed, fay, g1, g2, g3, g4, g5, g6] = ['alice','bob','carol','dave','eve','zed','fay','g1','g2','g3','g4','g5','g6'].map(db)
 const anon = env.unauthenticatedContext().firestore()
 const T = 't1', TOKEN = 'tok_'.padEnd(30,'a'), VTOKEN = 'vtok_'.padEnd(30,'b'), BAD = 'zzz_'.padEnd(30,'z')
 const tripData = uid => ({ ownerUid: uid, memberUids: [uid], name: 'x', schemaVersion: 3 })
@@ -157,6 +157,31 @@ await t('editor creates editor/viewer links (own createdBy only), lists/revokes 
   await assertSucceeds(setDoc(doc(bob,'trips',T,'invites','ed9_'.padEnd(30,'e')), mk(0, { role:'viewer' })))
   await assertSucceeds(join(fay,'fay','ed9_'.padEnd(30,'e'),'viewer'))
   await assertFails(join(dave,'dave','ed9_'.padEnd(30,'e'),'editor'))
+})
+await t('invite expiry: expired links cannot be used to join (rules), no-limit / future / legacy links can', async () => {
+  const mk = (extra) => ({ role:'editor', revoked:false, tripName:'x', createdAt:'n', createdBy:'alice', ...extra })
+  const tok = n => (n+'_').padEnd(30,'x')
+  const past = Timestamp.fromMillis(Date.now() - 60_000), future = Timestamp.fromMillis(Date.now() + 86_400_000)
+  await assertSucceeds(setDoc(doc(alice,'trips',T,'invites',tok('exp')), mk({ expiresAt: past })))        // creator may mint any timestamp
+  await assertSucceeds(setDoc(doc(alice,'trips',T,'invites',tok('fut')), mk({ expiresAt: future })))
+  await assertSucceeds(setDoc(doc(alice,'trips',T,'invites',tok('nul')), mk({ expiresAt: null })))
+  await assertSucceeds(setDoc(doc(alice,'trips',T,'invites',tok('leg')), mk({})))                          // legacy: no field
+  await assertFails(setDoc(doc(alice,'trips',T,'invites',tok('str')), mk({ expiresAt: '2030-01-01' })))   // must be a timestamp or null
+  await assertFails(setDoc(doc(bob,'trips',T,'invites',tok('bad')), mk({ createdBy:'bob', expiresAt: 'soon' })))
+  await assertSucceeds(setDoc(doc(bob,'trips',T,'invites',tok('bob')), mk({ createdBy:'bob', expiresAt: future })))
+  await assertFails(join(g1,'g1',tok('exp'),'editor'))   // expired
+  await assertSucceeds(join(g2,'g2',tok('fut'),'editor'))
+  await assertSucceeds(join(g3,'g3',tok('nul'),'editor'))
+  await assertSucceeds(join(g4,'g4',tok('leg'),'editor'))
+  await assertSucceeds(join(g5,'g5',tok('bob'),'editor'))
+  // existing members are unaffected when a link expires/gets revoked later
+  await assertSucceeds(updateDoc(doc(alice,'trips',T,'invites',tok('fut')), { expiresAt: past }))
+  await assertSucceeds(setDoc(doc(g2,'trips',T,'expenses','still-ok'), {a:1}))
+  await assertFails(join(g6,'g6',tok('fut'),'editor'))   // now expired
+  // an editor cannot extend/alter an invite (only revoke their own)
+  await assertFails(updateDoc(doc(bob,'trips',T,'invites',tok('bob')), { expiresAt: Timestamp.fromMillis(Date.now()+9e9) }))
+  // direct joins doc with an expired token is denied too
+  const b = writeBatch(g6); b.set(doc(g6,'trips',T,'joins','g6'), { token: tok('exp'), joinedAt:'n' }); await assertFails(b.commit())
 })
 await t('owner changes roles, promotes viewer to editor, demotes editor', async () => {
   await assertSucceeds(updateDoc(doc(alice,'trips',T), { 'roles.carol':'editor' }))

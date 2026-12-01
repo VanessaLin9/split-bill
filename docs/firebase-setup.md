@@ -31,7 +31,7 @@
 
 1. 到「建構 → Firestore Database」，按「建立資料庫」，使用預設資料庫 `(default)`。
 2. 選擇 **production mode／正式版模式**。選擇適合使用者的區域，例如台灣的 **asia-east1**；資料庫建立後不能直接更改區域。
-3. **Phase 3 follow-up 的認領與編輯者邀請規則再次改變，即使已發布過 Phase 3，升級時仍必須重新發布本專案根目錄的 `firestore.rules`**，二選一：
+3. **Phase 3 follow-up #2 的邀請到期規則再次改變（含先前認領與編輯者邀請規則），即使已發布過 Phase 3，升級時仍必須重新發布本專案根目錄的 `firestore.rules`**，二選一：
    - **Console**：Firestore Database → Rules／規則，完整貼上 `firestore.rules` 內容，按「發布」。
    - **CLI**：在自己的電腦安裝 Firebase CLI，於專案根目錄執行以下指令（首次需瀏覽器登入）：
 
@@ -89,13 +89,26 @@ firebase deploy --only firestore:rules
 - 離開旅程或被擁有者移除帳號時，會先讀取 claim，並在同一批次清除帳號權限、claim 和分帳成員上的 claimedBy；若該列已刪除，略過列更新。刪除整個旅程則先刪 members，再刪 claims，主文件最後刪除。
 - 已參與花費的分帳成員仍不能刪除。沒有花費的已認領成員可以刪除，畫面會先嘗試取消認領；清除失敗仍允許刪列。依規則，編輯者不能取消別人的認領，因此這種刪列可能留下 claim 文件，後續須由該帳號或擁有者清除（`unclaimMember(tripId, uid)` 也支援列已不存在的情況）。退出／移除該帳號或刪除旅程時也會清理。
 
+### 我的帳務
+
+- 設定 Firebase、登入並開啟雲端旅程後，手機會多出第 5 個「我的帳務」分頁，桌面則顯示完整寬度的帳務區塊。需先在成員頁按「這是我」認領分帳成員；未認領時會顯示提示與前往成員頁的按鈕。登出、本機旅程或未設定 Firebase 時不顯示此畫面。
+- 認領後可查看自己的總付款、分攤總額、該收／該付淨額、自己付款或參與分攤的花費，以及依既有最終結算計算的「你要付給誰／誰要付給你」。這是唯讀畫面，唯讀者也可使用，不變更 Firestore 或資料模型。取消認領或切換旅程時，手機會回到成員頁。
+- 摘要使用儲存的 amountInBase 加總，分攤按每筆金額除以參與人數計算。淨額由未取整的付款減分攤換算，避免取整產生額外欠款。顯示時與結算頁共用幣別及官方匯率，分攤在換算後以相同的 roundShares 邏輯分配最小貨幣單位。每筆花費保持原輸入幣別與 splitAmount 分攤；非台幣下方顯示「約 NT$ …」，採儲存的基準幣金額估算。
+
+### 邀請連結效期
+
+- 擁有者及編輯者建立連結時，可選 **1天／7天／30天／不限期**，預設 **7天**；重新產生使用目前選擇的效期，並依既有權限撤銷舊連結。清單顯示「到期：YYYY/MM/DD HH:mm」（裝置當地時間）或「不限期」；已過期連結變灰、不提供複製，仍可依原權限撤銷或重新產生。已撤銷連結維持收在「已撤銷的連結」。
+- `cloudStore.createInvite(id, role, tripName, user, revoke = [], expiresInDays = 7)` 接受 1、7、30 或 null。Firestore 邀請文件僅含 `role, revoked, tripName, createdAt, createdBy, expiresAt`；有限期寫入 Firestore Timestamp，null 表示不限期，沒有 expiresAt 欄位的舊連結同樣不限期。建立時設定效期，編輯者之後只能撤銷，不能更改到期時間。
+- `getInvite`／`listInvites` 回傳的 expiresAt 為毫秒數或 null，並提供 expired 布林值；到期時間等於現在也算過期。`getInvite` 過期時回報 `cloud/link-expired`，不存在或撤銷則是 `cloud/invalid-link`。加入批次若遭 permission-denied，會再讀一次邀請以辨識到期競爭。登入後恢復的待加入流程也會顯示「連結已過期，請向邀請人索取新的連結」，僅提供關閉。
+- **到期由 Firestore Rules 的 request.time 強制執行**，不只依賴客戶端時鐘；`expiresAt <= request.time` 即拒絕新加入。過期是時間屆滿，撤銷是管理者主動停用，兩者皆不影響既有成員的權限；已加入者仍可透過原連結開啟旅程。這次規則再次更新，請重新發布根目錄的 `firestore.rules`，參考第 3 節。
+
 ### 共編與權限限制
 
 - 不同列可同時編輯而互不覆蓋；**同一列同時編輯仍是逐列的最後寫入者勝出**，相同旅程欄位也依最後寫入為準，沒有鎖定或衝突合併 UI。
 - 移除帳號**不會使原邀請連結失效**；若仍持有有效連結，該帳號可以再加入。需要撤銷連結，或重新產生同角色連結（擁有者可撤銷該角色全部有效連結；編輯者僅能撤銷自己建立的）。撤銷邀請不會移除已加入者。
 - 唯讀者在被移除前仍可看到所有旅程資料；降為唯讀只停止後續寫入，無法收回已看過的資料。被移除後，伺服器會拒絕後續讀寫，UI 收到通知時回退；**已存在該使用者裝置上的快取副本無法遠端抹除**，離線時也無法立即收到撤權通知。共用裝置登出後請自行清除網站資料，但應先確認其他待送變更已同步。
 - 本機會禁止刪除已被花費引用的分帳成員，但另一個帳號可能同時新增引用：**並行刪成員／新增花費仍可能留下懸空的成員 id**。規則沒有跨列參照完整性檢查；畫面保留花費並以 id 顯示未知姓名，需要由編輯者手動整理（刪除並重新記帳），不自動刪掉花費。
-- 認領僅提供帳號與分帳姓名的資訊連結，不改變花費的 paidBy／sharedWith、權限或結算數學。開放問題：是否需要提供更多依認領篩選的個人帳務畫面；目前不會自動分配或改寫記帳資料。
+- 認領提供帳號與分帳姓名的資訊連結及「我的帳務」篩選，不改變花費的 paidBy／sharedWith、權限或結算數學，也不自動分配或改寫記帳資料。
 
 ## 7. 排解問題與規則檢查
 
@@ -104,6 +117,6 @@ firebase deploy --only firestore:rules
 - **`permission-denied`**：確認已登入、Firebase 設定對應正確專案、規則已發布，且目前帳號仍在旅程 memberUids 中、操作符合 owner／editor／viewer 權限。不要把規則改成公開讀寫來排錯。
 - **看不到登入按鈕**：檢查四個必要變數都有非空值，重新啟動 dev server 或重新建置部署。
 - **持續離線／同步失敗**：檢查網路與狀態中的錯誤代碼，恢復連線後重試。IndexedDB 被限制或無痕模式儲存空間不足時，請使用一般瀏覽模式。離線寫入由 Firestore 管理，不使用 localStorage 待送鏡像；恢復儲存空間後先保留頁面再重試。
-- **安全規則驗證**：執行 `npm run test:rules`，透過 Firebase CLI 啟動 Firestore Emulator，使用 `tests/emulator/rules.emulator.mjs` 驗證實際授權行為；需要 Java 11+，不需 Firebase 登入或建立 Firebase 專案。共 31 個實際授權情境涵蓋擁有者、editor、viewer、邀請加入／撤銷、編輯者自建邀請、認領／取消／擁有者清除、成員退出／移除、帳號個資與刪除順序。子集合 create／update 使用 `getAfter()` 檢查同批次完成後的主文件，因此新旅程／owner people／分帳資料可一起建立；加入必須同批寫入 joins、people 及 memberUids／roles，不能夾帶其他欄位。read／delete 仍檢查目前的主文件。一般 `npm test` 的規則字串檢查僅作為補充，實際授權由 Emulator 測試驗證。同一指令也會執行 `tests/emulator/cloudStore.emulator.js`：以真實的 `cloudStore` 程式對真實規則驗證建立、邀請、加入、即時、編輯者／唯讀、移除／離開，以及含 >499 筆分批的刪除流程。
+- **安全規則驗證**：執行 `npm run test:rules`，透過 Firebase CLI 啟動 Firestore Emulator，使用 `tests/emulator/rules.emulator.mjs` 驗證實際授權行為；需要 Java 11+，不需 Firebase 登入或建立 Firebase 專案。共 32 個實際授權情境涵蓋擁有者、editor、viewer、邀請加入／撤銷／到期、編輯者自建邀請、認領／取消／擁有者清除、成員退出／移除、帳號個資與刪除順序。子集合 create／update 使用 `getAfter()` 檢查同批次完成後的主文件，因此新旅程／owner people／分帳資料可一起建立；加入必須同批寫入 joins、people 及 memberUids／roles，不能夾帶其他欄位。read／delete 仍檢查目前的主文件。一般 `npm test` 的規則字串檢查僅作為補充，實際授權由 Emulator 測試驗證。同一指令也會執行 `tests/emulator/cloudStore.emulator.js` 的 19 個 e2e 情境：以真實的 `cloudStore` 程式對真實規則驗證建立、邀請、加入、即時、編輯者／唯讀、移除／離開，含 >499 筆分批的刪除流程，以及邀請效期（預設 7 天、各選項、過期連結被拒、舊連結不限期、既有成員不受影響）。
 
 未來可以將前端搬到 Firebase Hosting，並把新網域加入 authorized domains；目前仍沿用 GitHub Pages，無需現在搬遷。

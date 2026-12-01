@@ -22,7 +22,7 @@ import switcherSource from '../src/components/TripSwitcher.vue?raw'
 import SyncDialog from '../src/components/SyncDialog.vue'
 import { translations } from '../src/config/translation'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); await nextTick() }
 const t = key => translations.en[key]
 const render = (component, props) => renderToString(createSSRApp(component, { t, ...props }))
@@ -84,7 +84,7 @@ describe('collaboration dialogs', () => {
     expect(view.find('input').map(input => input.props.value.split('.').at(-1))).toEqual(['own-editor', 'own-editor-2', 'own-viewer'])
     expect(view.find('details')).toHaveLength(0)
     view.click(t('regenerateLink')); await tick()
-    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', user, ['own-editor', 'own-editor-2'])
+    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', user, ['own-editor', 'own-editor-2'], 7)
     view.click(t('revokeLink')); await tick()
     expect(store.revokeInvite).toHaveBeenCalledWith('t', 'new')
     expect(store.revokeInvite).toHaveBeenCalledTimes(1)
@@ -108,11 +108,63 @@ describe('collaboration dialogs', () => {
     expect(store.revokeInvite).toHaveBeenCalledWith('t', 'theirs')
     view.unmount()
   })
-  it.each(['unconfigured', 'logged-out', 'confirm', 'invalid', 'denied', 'offline'])('renders join %s with translations', async state => {
+  it.each(['unconfigured', 'logged-out', 'confirm', 'invalid', 'expired', 'denied', 'offline'])('renders join %s with translations', async state => {
     for (const language of ['zh', 'en']) {
       const html = await render(JoinDialog, { join: { state, tripName: 'Seoul', role: 'viewer' }, t: key => translations[language][key] })
       expect(html).toContain('role="dialog"'); expect(html).toContain('Seoul'); expect(html).not.toContain('undefined')
     }
+  })
+  it.each(['zh', 'en'])('explains expiry with only a close action in %s', async language => {
+    const translate = key => translations[language][key]
+    const view = mount(components[1], { join: { state: 'expired' }, t: translate })
+    expect(view.find('p').some(p => p.text === translate('joinExpired'))).toBe(true)
+    expect(view.find('button').map(button => button.text)).toEqual([translate('close')])
+    view.unmount()
+  })
+  it('defaults to seven days, renders expiry states, and regenerates with the selected expiry', async () => {
+    vi.stubGlobal('location', { origin: 'https://example.com' })
+    const future = new Date(2099, 11, 8, 14, 30).getTime()
+    const store = { listInvites: vi.fn().mockResolvedValue([
+      { token: 'future', role: 'editor', revoked: false, expiresAt: future, expired: false },
+      { token: 'legacy', role: 'editor', revoked: false },
+      { token: 'unlimited', role: 'editor', revoked: false, expiresAt: null, expired: false },
+      { token: 'expired', role: 'viewer', revoked: false, expiresAt: 0, expired: true },
+      { token: 'revoked', role: 'viewer', revoked: true, expiresAt: 0, expired: true },
+    ]), createInvite: vi.fn().mockResolvedValue({ token: 'new', role: 'editor', revoked: false, expiresAt: null }),
+    revokeInvite: vi.fn().mockResolvedValue() }
+    const translate = key => translations.zh[key]
+    const view = mount(components[0], { open: true, tripId: 't', user: { uid: 'o' }, role: 'owner', name: 'Trip', store, t: translate })
+    await tick()
+    expect(view.find('select')[0].props.value).toBe(7)
+    expect(view.find('option').map(option => option.text)).toEqual(['1天', '7天', '30天', '不限期'])
+    const paragraphs = view.find('p').map(p => p.text)
+    expect(paragraphs).toContain('到期：2099/12/08 14:30')
+    expect(paragraphs.filter(p => p === '不限期')).toHaveLength(2)
+    expect(paragraphs.filter(p => p === '已過期')).toHaveLength(1)
+    expect(view.find('button').filter(button => button.text === translate('copyLink'))).toHaveLength(3)
+    expect(view.find('button').filter(button => button.text === translate('revokeLink'))).toHaveLength(4)
+    expect(view.find('details')).toHaveLength(1)
+    view.find('select')[0].props.onChange({ target: { value: '' } }); await tick()
+    view.click(translate('regenerateLink')); await tick()
+    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, ['future', 'legacy', 'unlimited'], null)
+    view.find('select')[0].props.onChange({ target: { value: '30' } }); await tick()
+    view.click(translate('regenerateLink')); await tick()
+    expect(store.createInvite.mock.calls.at(-1)[5]).toBe(30)
+    view.unmount()
+  })
+  it('updates a link to expired while the sharing dialog remains open', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+    vi.stubGlobal('location', { origin: 'https://example.com' })
+    const store = { listInvites: vi.fn().mockResolvedValue([
+      { token: 'soon', role: 'editor', revoked: false, expiresAt: Date.now() + 1000, expired: false },
+    ]) }
+    const view = mount(components[0], { open: true, tripId: 't', role: 'owner', user: { uid: 'o' }, store, t })
+    await tick()
+    expect(view.find('button').filter(button => button.text === t('copyLink'))).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1000); await tick()
+    expect(view.find('button').filter(button => button.text === t('copyLink'))).toHaveLength(0)
+    expect(view.find('p').some(p => p.text === t('inviteExpired'))).toBe(true)
+    view.unmount(); expect(vi.getTimerCount()).toBe(0)
   })
   it('emits sign-in, join, close and retry actions from actual buttons', async () => {
     const emitted = [], view = mount(components[1], { join: { state: 'logged-out' }, t,
@@ -134,7 +186,7 @@ describe('collaboration dialogs', () => {
     view.click(t('copyLink')); await tick()
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#join=t.' + old.token))
     view.click(t('regenerateLink')); await tick()
-    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, [old.token])
+    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, [old.token], 7)
     view.click(t('revokeLink')); await tick(); expect(store.revokeInvite).toHaveBeenCalled()
     // With no active link, the first creation control belongs to the default editor role.
     view.click(t('createLink')); await tick()

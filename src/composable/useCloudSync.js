@@ -174,7 +174,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     } catch (cause) { if (token === epoch && generation === joinGeneration && pending) join.value = { ...pending, state: joinError(cause), code: cause.code || cause.message } }
   }
   function joinError(cause) {
-    return cause.code === 'permission-denied' ? 'denied' :
+    return (cause.code || cause.message) === 'cloud/link-expired' ? 'expired' :
+      cause.code === 'permission-denied' ? 'denied' :
       globalThis.navigator?.onLine === false || ['unavailable', 'deadline-exceeded'].includes(cause.code) ? 'offline' : 'invalid'
   }
   function closeJoin() {

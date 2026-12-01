@@ -2,31 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createCloudStore } from '../src/lib/cloudStore'
 import { defaultTrip } from '../src/lib/storage'
 
-export function setup() {
-  const batches = [], events = [], documents = new Map(), listeners = new Map()
-  const doc = (...args) => args.filter(a => typeof a === 'string').join('/')
-  const snap = value => ({ exists: () => value !== undefined, data: () => value, metadata: {} })
-  const f = { doc, collection: doc, where: vi.fn((...args) => args), query: (...args) => args,
-    arrayUnion: uid => ({ union: uid }), arrayRemove: uid => ({ remove: uid }), deleteField: () => ({ delete: true }),
-    getDoc: vi.fn(async path => snap(documents.get(path))),
-    getDocs: vi.fn(async request => {
-      const [path, filter] = Array.isArray(request) ? request : [request]
-      return { docs: [...documents].filter(([key, value]) => key.startsWith(path + '/') && key.split('/').length === path.split('/').length + 1
-        && (!filter || value[filter[0]] === filter[2]))
-        .map(([key, value]) => ({ id: key.split('/').pop(), data: () => value })) }
-    }),
-    setDoc: vi.fn().mockResolvedValue(), updateDoc: vi.fn().mockResolvedValue(),
-    deleteDoc: vi.fn(async path => { events.push(['delete', path]) }),
-    onSnapshot: vi.fn((path, options, cb, err) => { listeners.set(JSON.stringify(path), { cb, err, options }); return vi.fn(() => listeners.delete(JSON.stringify(path))) }),
-    writeBatch: () => {
-      const ops = [], batch = { commit: vi.fn(async () => { batches.push(ops); events.push(...ops) }) }
-      for (const method of ['set', 'update', 'delete']) batch[method] = (...args) => ops.push([method, ...args])
-      return batch
-    },
-  }
-  f.getDocsFromServer = f.getDocs
-  return { store: createCloudStore(async () => ({ db: {}, firestore: f })), f, batches, events, documents, listeners, snap }
-}
+import { setup } from './helpers/cloudStore'
+
 const clone = value => JSON.parse(JSON.stringify(value))
 const user = { uid: 'o', displayName: 'Owner', email: 'private' }
 const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
@@ -94,7 +71,7 @@ describe('Firestore collaboration writes', () => {
     documents.set('trips/t/invites/other', { createdBy: 'other' })
     expect(await store.listInvites('t', user, 'owner')).toHaveLength(2)
     expect(f.getDocs).toHaveBeenLastCalledWith('trips/t/invites')
-    expect(await store.listInvites('t', user, 'editor')).toEqual([{ token: 'own', createdBy: 'o' }])
+    expect(await store.listInvites('t', user, 'editor')).toEqual([{ token: 'own', createdBy: 'o', expiresAt: null, expired: false }])
     expect(f.where).toHaveBeenCalledWith('createdBy', '==', 'o')
     expect(f.getDocs).toHaveBeenLastCalledWith(['trips/t/invites', ['createdBy', '==', 'o']])
     await expect(store.listInvites('t', user, 'viewer')).rejects.toThrow('read-only')
@@ -106,7 +83,7 @@ describe('Firestore collaboration writes', () => {
     documents.set('trips/t/invites/other', { createdBy: 'owner' })
     const as = uid => createCloudStore(async () => ({ db: {}, auth: { currentUser: { uid } }, firestore: f }))
     expect(await as('owner').listInvites('t')).toHaveLength(2)
-    expect(await as('editor').listInvites('t')).toEqual([{ token: 'own', createdBy: 'editor' }])
+    expect(await as('editor').listInvites('t')).toEqual([{ token: 'own', createdBy: 'editor', expiresAt: null, expired: false }])
     await expect(as('viewer').listInvites('t')).rejects.toThrow('read-only')
   })
   it('allows editor creation/regeneration of own links and rejects others before writing', async () => {
@@ -115,7 +92,7 @@ describe('Firestore collaboration writes', () => {
     documents.set('trips/t/invites/own', { createdBy: 'o', role: 'viewer', revoked: false })
     documents.set('trips/t/invites/other', { createdBy: 'owner', role: 'viewer', revoked: false })
     const invite = await store.createInvite('t', 'viewer', 'Trip', user)
-    expect(batches[0]).toEqual([['set', `trips/t/invites/${invite.token}`, { role: 'viewer', revoked: false, tripName: 'Trip', createdAt: expect.any(String), createdBy: 'o' }]])
+    expect(batches[0]).toEqual([['set', `trips/t/invites/${invite.token}`, { role: 'viewer', revoked: false, tripName: 'Trip', createdAt: expect.any(String), createdBy: 'o', expiresAt: { toMillis: expect.any(Function) } }]])
     batches.length = 0
     await store.createInvite('t', 'viewer', 'Trip', user, ['own'])
     expect(batches[0][0]).toEqual(['update', 'trips/t/invites/own', { revoked: true }])
@@ -212,7 +189,7 @@ describe('Firestore collaboration writes', () => {
     const result = await store.createInvite('t', 'editor', 'Trip', user, ['old1', 'old2'])
     expect(batches[0]).toEqual([
       ['update', 'trips/t/invites/old1', { revoked: true }], ['update', 'trips/t/invites/old2', { revoked: true }],
-      ['set', `trips/t/invites/${result.token}`, { role: 'editor', revoked: false, tripName: 'Trip', createdAt: expect.any(String), createdBy: 'o' }],
+      ['set', `trips/t/invites/${result.token}`, { role: 'editor', revoked: false, tripName: 'Trip', createdAt: expect.any(String), createdBy: 'o', expiresAt: { toMillis: expect.any(Function) } }],
     ])
     await store.revokeInvite('t', result.token)
     expect(f.updateDoc).toHaveBeenCalledWith(`trips/t/invites/${result.token}`, { revoked: true })

@@ -309,10 +309,22 @@ describe('pending join and redirect recovery', () => {
     const s = await setup({ pending: { tripId: 'shared', token }, local: content() })
     expect(s.sync.join.value.state).toBe('confirm'); expect(s.sync.dialog.value).toBeNull()
   })
-  it.each([['cloud/invalid-link', 'invalid'], ['permission-denied', 'denied'], ['unavailable', 'offline']])('shows %s correctly', async (code, state) => {
+  it.each([['cloud/link-expired', 'expired'], ['cloud/invalid-link', 'invalid'], ['permission-denied', 'denied'], ['unavailable', 'offline']])('shows %s correctly', async (code, state) => {
     const s = await setup({ hash, signedIn: false })
     s.store.getInvite.mockRejectedValue({ code }); s.auth.user.value = { uid: 'o' }; await tick()
     expect(s.sync.join.value.state).toBe(state); expect(s.store.joinTrip).not.toHaveBeenCalled()
+  })
+  it('handles expired pending links after login and an expiry during confirmation', async () => {
+    const s = await setup({ pending: { tripId: 'shared', token }, signedIn: false })
+    s.store.getInvite.mockRejectedValueOnce(new Error('cloud/link-expired'))
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.join.value.state).toBe('expired')
+    await s.sync.confirmJoin(); expect(s.store.joinTrip).not.toHaveBeenCalled()
+    await s.sync.retryJoin(); expect(s.sync.join.value.state).toBe('confirm')
+    s.store.joinTrip.mockRejectedValueOnce(new Error('cloud/link-expired'))
+    await s.sync.confirmJoin(); expect(s.sync.join.value.state).toBe('expired')
+    s.sync.closeJoin(); expect(s.sync.join.value).toBeNull()
+    expect(s.session.getItem('split-bill:pending-join')).toBeNull()
   })
   it('opens an existing membership even with a revoked invite and ignores stale auth results', async () => {
     const data = content(); data.trip.id = 'shared'

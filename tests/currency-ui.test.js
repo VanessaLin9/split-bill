@@ -81,7 +81,7 @@ describe('simplified currency UI', () => {
     expect(html).toContain(t('en')('refreshRates'))
   })
 
-  it('keeps the four main mobile tabs', () => {
-    expect(tabs.map(tab => tab.key)).toEqual(['members', 'add', 'expenses', 'settlement'])
+  it('defines five mobile tabs including the conditional account tab', () => {
+    expect(tabs.map(tab => tab.key)).toEqual(['members', 'add', 'expenses', 'settlement', 'mine'])
   })
 })

@@ -131,18 +131,18 @@
       <div class="bg-white/5 border-b border-white/10">
         <div class="flex justify-around">
           <button
-            v-for="tab in tabs"
+            v-for="tab in visibleTabs"
             :key="tab.key"
             @click="activeTab = tab.key"
             :class="[
-              'flex-1 h-14 flex flex-col items-center justify-center gap-1 rounded-none transition-all',
+              'flex-1 min-w-0 h-14 flex flex-col items-center justify-center gap-1 rounded-none transition-all',
               activeTab === tab.key
                 ? `${tab.activeClass} text-white border-b-2 ${tab.borderClass}`
                 : 'bg-transparent text-white/70'
             ]"
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="tab.iconPath" /></svg>
-            <span class="text-xs">{{ t(tab.labelKey) }}</span>
+            <span class="text-[10px] sm:text-xs leading-tight text-center">{{ t(tab.labelKey) }}</span>
           </button>
         </div>
       </div>
@@ -196,6 +196,10 @@
             @remove="removeExpense"
           />
 
+          <MyAccountPanel v-else-if="activeTab === 'mine' && canViewMine"
+            :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
+            :trip="trip" v-model:displayCurrency="displayCurrency" :t="t" @members="showMembers" />
+
           <!-- 結算明細頁 -->
           <SettlementPanel
             v-else-if="activeTab === 'settlement'"
@@ -230,9 +234,13 @@
       </div>
 
 
+      <div v-if="canViewMine" class="bg-white/5 rounded-2xl border border-white/10 mt-4">
+        <MyAccountPanel :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
+          :trip="trip" v-model:displayCurrency="displayCurrency" :t="t" @members="showMembers" />
+      </div>
       <!-- 分頁內容 -->
       <div class="flex-1 overflow-hidden p-4 grid grid-cols-3 gap-2">
-        <div class="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 shadow-xl">
+        <div id="desktop-members" class="bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 shadow-xl">
           <MembersPanel :read-only="readOnly"
             :key="activeId || 'local'"
             :cloud-trip="!!activeId" :user="user" :role="role" :people="people" :my-claim-id="myClaimId" :claim-busy="claimBusy"
@@ -315,6 +323,7 @@ import MembersPanel from './components/MembersPanel.vue'
 import AddExpensePanel from './components/AddExpensePanel.vue'
 import ExpensesPanel from './components/ExpensesPanel.vue'
 import SettlementPanel from './components/SettlementPanel.vue'
+import MyAccountPanel from './components/MyAccountPanel.vue'
 import OfficialRates from './components/OfficialRates.vue'
 import { SUPPORTED_CURRENCIES } from './config/currencies'
 import { formatMoney } from './lib/money'
@@ -391,6 +400,15 @@ watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () =>
 
 const isDesktop = ref(false)
 const activeTab = ref('members')
+const canViewMine = computed(() => !!(auth.configured && user.value && activeId.value))
+const visibleTabs = computed(() => tabs.filter(tab => tab.key !== 'mine' || canViewMine.value))
+watch(() => [canViewMine.value, activeId.value, myClaimId.value], ([visible, id, claim], previous) => {
+  if (activeTab.value === 'mine' && (!visible || (previous && (id !== previous[1] || (previous[2] && !claim))))) activeTab.value = 'members'
+})
+function showMembers() {
+  activeTab.value = 'members'
+  if (isDesktop.value) document.getElementById('desktop-members')?.scrollIntoView({ behavior: 'smooth' })
+}
 
 const totalExpenses = computed(() => getTotal(expenses.value))
 const perPersonAverage = computed(() => members.value.length ? totalExpenses.value / members.value.length : 0)

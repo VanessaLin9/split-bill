@@ -4,7 +4,7 @@
       <h2 class="text-lg font-semibold mb-3">{{ t('joinTitle') }}</h2>
       <p class="mb-4">{{ t(messages[join.state] || 'cloudLoading') }}</p>
       <p v-if="join.tripName" class="mb-4">{{ join.tripName }} · {{ t(join.role) }}</p>
-      <p v-if="join.code" role="alert" class="text-amber-200 mb-4">{{ join.code }}</p>
+      <p v-if="join.code && join.state !== 'expired'" role="alert" class="text-amber-200 mb-4">{{ join.code }}</p>
       <div class="flex flex-wrap gap-4">
         <button v-if="join.state === 'logged-out'" :disabled="busy" @click="$emit('sign-in')">{{ t('joinSignIn') }}</button>
         <button v-if="join.state === 'confirm'" @click="$emit('join')">{{ t('joinTrip') }}</button>
@@ -18,5 +18,5 @@
 defineProps({ join: Object, busy: Boolean, t: Function })
 defineEmits(['sign-in', 'join', 'close', 'retry'])
 const messages = { unconfigured: 'joinUnconfigured', 'logged-out': 'joinLoggedOut', confirm: 'joinConfirm',
-  invalid: 'joinInvalid', denied: 'joinDenied', offline: 'joinOffline', loading: 'cloudLoading', joining: 'syncing' }
+  expired: 'joinExpired', invalid: 'joinInvalid', denied: 'joinDenied', offline: 'joinOffline', loading: 'cloudLoading', joining: 'syncing' }
 </script>

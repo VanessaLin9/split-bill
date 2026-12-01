@@ -11,6 +11,9 @@ service cloud.firestore {
     function isEditor(t) { return isMember(t) && roles(t).get(request.auth.uid, null) == 'editor'; }
     function canWrite(t) { return isOwner(t) || isEditor(t); }
     function inviteRole(r) { return r == 'editor' || r == 'viewer'; }
+    // expiresAt is a Firestore timestamp, or null/absent for "no limit" (older links have no field).
+    function inviteExpiryOk(d) { return !('expiresAt' in d) || d.expiresAt == null || d.expiresAt is timestamp; }
+    function inviteUsable(inv) { return inv.revoked == false && (inv.get('expiresAt', null) == null || inv.expiresAt > request.time); }
 
     // Existing owner/member state (before the request). Used for read/delete.
     function readsTrip(tripId) { return isMember(get(tripDoc(tripId)).data); }
@@ -23,7 +26,7 @@ service cloud.firestore {
     // The joiner writes joins/{uid} (carrying the token) and updates the trip in ONE batch.
     function joinProof(tripId, uid) {
       return existsAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid))
-        && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(getAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid)).data.token)).data.revoked == false;
+        && inviteUsable(get(/databases/$(database)/documents/trips/$(tripId)/invites/$(getAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid)).data.token)).data);
     }
     function joinedRole(tripId, uid) {
       return get(/databases/$(database)/documents/trips/$(tripId)/invites/$(getAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid)).data.token)).data.role;
@@ -139,11 +142,12 @@ service cloud.firestore {
         allow list: if ownsTrip(tripId)
           || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid);
         allow create: if token.size() >= 20 && writesTrip(tripId)
-          && inviteRole(request.resource.data.role) && request.resource.data.revoked == false
+          && inviteRole(request.resource.data.role) && request.resource.data.revoked == false && inviteExpiryOk(request.resource.data)
           && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy']);
+          && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy', 'expiresAt']);
         allow update: if (ownsTrip(tripId) && inviteRole(request.resource.data.role) && request.resource.data.revoked is bool
-            && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy']))
+            && inviteExpiryOk(request.resource.data)
+            && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy', 'expiresAt']))
           || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked'])
             && request.resource.data.revoked == true);
@@ -170,7 +174,7 @@ service cloud.firestore {
         allow create: if signedIn() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['token', 'joinedAt'])
           && request.resource.data.token is string
-          && get(/databases/$(database)/documents/trips/$(tripId)/invites/$(request.resource.data.token)).data.revoked == false;
+          && inviteUsable(get(/databases/$(database)/documents/trips/$(tripId)/invites/$(request.resource.data.token)).data);
         allow read: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId));
         allow delete: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId));
       }

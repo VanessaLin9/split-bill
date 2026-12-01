@@ -20,7 +20,7 @@ const addExpense = (data, id, amount = 100) => data.trip.expenses.push({ id, amo
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085').split(':')
   env = await initializeTestEnvironment({ projectId: 'demo-split-bill-e2e', firestore: { host, port: Number(port), rules: readFileSync('firestore.rules', 'utf8') } })
-  for (const uid of ['alice', 'bob', 'carol', 'dave']) {
+  for (const uid of ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gina']) {
     users[uid] = user(uid)
     const db = env.authenticatedContext(uid).firestore()
     stores[uid] = createCloudStore(async () => ({ db, auth: { currentUser: { uid } }, firestore }))
@@ -210,5 +210,63 @@ describe('collaboration flow against real rules', () => {
     expect((await stores.alice.loadTrip(big.trip.id)).data.trip.expenses).toHaveLength(520)
     await stores.alice.deleteTrip(big.trip.id)
     await failsWith(stores.alice.loadTrip(big.trip.id))
+  })
+})
+
+describe('invite expiry against real rules', () => {
+  const data = defaultTrip()
+  data.trip.name = 'Expiry'
+  const id = data.trip.id
+  const inPast = async (run, days) => {
+    const real = Date.now
+    Date.now = () => real() - days * 86400000
+    try { return await run() } finally { Date.now = real }
+  }
+
+  it('default is 7 days; every choice is stored as a Timestamp, no-limit as null', async () => {
+    await stores.alice.createTrip(data, users.alice)
+    const by = days => days === undefined ? stores.alice.createInvite(id, 'viewer', 'Expiry', users.alice)
+      : stores.alice.createInvite(id, 'viewer', 'Expiry', users.alice, [], days)
+    const week = await by(), day = await by(1), month = await by(30), forever = await by(null)
+    const left = invite => (invite.expiresAt - Date.now()) / 86400000
+    expect(left(week)).toBeGreaterThan(6.9); expect(left(week)).toBeLessThan(7.1)
+    expect(left(day)).toBeLessThan(1.1); expect(left(month)).toBeGreaterThan(29.9)
+    expect(forever.expiresAt).toBeNull()
+    await failsWith(stores.alice.createInvite(id, 'viewer', 'Expiry', users.alice, [], 3))
+    const listed = await stores.alice.listInvites(id, users.alice, 'owner')
+    expect(listed.find(i => i.token === forever.token)).toMatchObject({ expiresAt: null, expired: false })
+    expect(listed.find(i => i.token === week.token).expired).toBe(false)
+  })
+
+  it('an expired link cannot be used to join (client check and rules), but a fresh one works', async () => {
+    const expired = await inPast(() => stores.alice.createInvite(id, 'editor', 'Expiry', users.alice, [], 1), 2)
+    expect((await stores.alice.listInvites(id, users.alice, 'owner')).find(i => i.token === expired.token).expired).toBe(true)
+    expect((await failsWith(stores.erin.joinTrip(id, expired.token, users.erin))).message).toBe('cloud/link-expired')
+    await failsWith(stores.erin.loadTrip(id))
+    // bypass the client check: the rules alone must reject the write
+    const erinDb = env.authenticatedContext('erin').firestore()
+    await failsWith(firestore.setDoc(firestore.doc(erinDb, 'trips', id, 'joins', 'erin'), { token: expired.token, joinedAt: new Date() }))
+    const fresh = await stores.alice.createInvite(id, 'editor', 'Expiry', users.alice)
+    await stores.erin.joinTrip(id, fresh.token, users.erin)
+    expect((await stores.erin.loadTrip(id)).trip.roles.erin).toBe('editor')
+  })
+
+  it('legacy links without expiresAt never expire; existing members are unaffected when their link expires', async () => {
+    const legacy = 'legacy'.padEnd(40, 'x')
+    await env.withSecurityRulesDisabled(async ctx => {
+      await firestore.setDoc(firestore.doc(ctx.firestore(), 'trips', id, 'invites', legacy),
+        { role: 'viewer', revoked: false, tripName: 'Expiry', createdAt: new Date(), createdBy: 'alice' })
+    })
+    await stores.frank.joinTrip(id, legacy, users.frank)
+    expect((await stores.frank.loadTrip(id)).trip.roles.frank).toBe('viewer')
+    const link = await stores.alice.createInvite(id, 'editor', 'Expiry', users.alice)
+    await stores.gina.joinTrip(id, link.token, users.gina)
+    await env.withSecurityRulesDisabled(async ctx => {
+      await firestore.updateDoc(firestore.doc(ctx.firestore(), 'trips', id, 'invites', link.token), { expiresAt: firestore.Timestamp.fromMillis(Date.now() - 1000) })
+    })
+    expect((await failsWith(stores.erin.getInvite(id, link.token))).message).toBe('cloud/link-expired')
+    await stores.gina.joinTrip(id, link.token, users.gina) // already a member: no-op, no error
+    expect((await stores.gina.loadTrip(id)).trip.roles.gina).toBe('editor')
+    await stores.alice.deleteTrip(id)
   })
 })

@@ -4,6 +4,7 @@ import rules from '../firestore.rules?raw'
 describe('collaboration rules sanity (actual authorization is tested by the emulator)', () => {
   it('keeps ownership, membership, role and join proof boundaries', () => {
     for (const text of ['function isOwner(t)', 'function isMember(t)', 'function isEditor(t)',
+      'function inviteUsable(inv)', 'function inviteExpiryOk(d)', 'inv.expiresAt > request.time',
       'function isJoin(tripId)', 'function isLeave()', 'function isOwnerUpdate()', 'function isEditorUpdate()',
       'after.ownerUid == resource.data.ownerUid', 'after.ownerUid in after.memberUids',
       "!(after.ownerUid in after.get('roles', {}))", "after.get('roles', {}).values().hasOnly(['editor', 'viewer'])",
@@ -18,7 +19,7 @@ describe('collaboration rules sanity (actual authorization is tested by the emul
       'request.auth.uid == uid && readsTrip(tripId)', 'claimUnchanged())',
       'isClaim(tripId, memberId) || isUnclaim(tripId, memberId) || isOwnerClear(tripId, memberId)',
       "hasOnly(['displayName', 'photoURL', 'joinedAt'])", "hasOnly(['token', 'joinedAt'])",
-      "hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy'])",
+      "hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy', 'expiresAt'])",
       'allow create, update: if writesTripAfter(tripId);', 'allow delete: if writesTrip(tripId);',
       'match /users/{uid}', 'match /{document=**}', 'allow read, write: if false;']) expect(rules).toContain(text)
   })

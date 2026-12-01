@@ -10,6 +10,10 @@ describe('money', () => {
   it.each([['TWD', 100, [34, 33, 33]], ['KRW', 10000, [3334, 3333, 3333]], ['USD', 10, [3.34, 3.33, 3.33]]])('splits %s exactly', (code, amount, expected) => {
     expect(splitAmount(amount, 3, code)).toEqual(expected)
   })
+  it('labels TWD explicitly in mixed-currency views', () => {
+    expect(formatMoney(100, 'TWD')).toBe('NT$100')
+    expect(formatMoney(100, 'TWD', 'en-US')).toBe('NT$100')
+  })
   it('formats all supported currencies', () => {
     for (const code of SUPPORTED_CURRENCIES) expect(() => formatMoney(1234.56, code)).not.toThrow()
   })
