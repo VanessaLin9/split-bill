@@ -26,14 +26,19 @@
               {{ formatMoney(expense.amount, expense.currency) }}
             </span>
           </div>
-          <button v-if="!readOnly"
-            :aria-label="t('removeExpense')" @click="$emit('remove', expense.id)"
-            class="text-red-400 hover:text-red-300 p-1"
-          >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-            </svg>
-          </button>
+          <div v-if="!readOnly" class="flex shrink-0">
+            <button :aria-label="t('editExpense')" aria-haspopup="dialog" class="min-h-11 min-w-11 flex items-center justify-center text-blue-200 hover:text-white" @click="$emit('edit', expense.id)">
+              <svg aria-hidden="true" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 4l4 4M4 20l4-1L20 7a2.8 2.8 0 00-4-4L4 15v5z" /></svg>
+            </button>
+            <button
+              :aria-label="t('removeExpense')" @click="$emit('remove', expense.id)"
+              class="min-h-11 min-w-11 flex items-center justify-center text-red-400 hover:text-red-300"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         <p v-if="expense.currency !== 'TWD'" class="text-xs text-blue-200 mb-2">
@@ -83,5 +88,5 @@ const approximateTwd = expense => {
   return amount === null ? props.t('approximateTwdUnavailable') :
     props.t('approximateAmount').replace('{amount}', formatMoney(amount, 'TWD'))
 }
-defineEmits(['remove'])
+defineEmits(['remove', 'edit'])
 </script>

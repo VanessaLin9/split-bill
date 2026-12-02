@@ -71,7 +71,9 @@ describe('login planning and local isolation', () => {
     const local = content(), remote = clone(local); remote.trip.name = 'Remote'
     const s = await setup({ local, remote: choice === 'upload' ? [] : [remote] })
     const original = s.storage.getItem(STORAGE_KEY)
-    await s.sync.choose(choice); await tick()
+    await s.sync.choose(choice)
+    if (['upload', 'new', 'overwrite'].includes(choice)) await s.sync.choose('confirm-upload', 'TWD')
+    await tick()
     s.source.renameTrip('Cloud edit'); s.source.addMember('New'); await tick()
     expect(s.storage.getItem(STORAGE_KEY)).toBe(original)
     expect(s.storage.setItem.mock.calls.filter(([key]) => key === STORAGE_KEY)).toHaveLength(0)
@@ -83,7 +85,10 @@ describe('login planning and local isolation', () => {
     await s.sync.choose('later'); s.source.renameTrip('Latest local')
     expect(JSON.parse(s.storage.getItem(STORAGE_KEY)).trip.name).toBe('Latest local')
     s.sync.retry(); expect(s.sync.status.value).toBe('local')
-    await s.sync.uploadLocal(); await tick()
+    await s.sync.uploadLocal()
+    expect(s.sync.dialog.value.type).toBe('upload-currency')
+    expect(s.store.createTrip).not.toHaveBeenCalled()
+    await s.sync.choose('confirm-upload', 'TWD'); await tick()
     expect(s.store.createTrip.mock.calls[0][0].trip.name).toBe('Latest local')
     s.auth.user.value = null; expect(s.source.trip.value.name).toBe('Latest local')
   })
@@ -108,6 +113,68 @@ describe('login planning and local isolation', () => {
     s.auth.user.value = { uid: 'o' }; await tick()
     expect(s.sync.dialog.value.canOverwrite).toBe(false)
     await s.sync.choose('overwrite'); expect(s.store.saveChanges).not.toHaveBeenCalled()
+  })
+})
+
+describe('upload currency confirmation', () => {
+  function currencyData() {
+    const data = content(), a = data.trip.members[0].id
+    data.trip.fxRates = { KRW: { rate: 0.025, source: 'official' } }
+    data.trip.expenses = [
+      { id: 'won', description: '', amount: 15000, currency: 'KRW', fxRate: 0.024, fxSource: 'manual', amountInBase: 360, paidBy: a, sharedWith: [a], createdAt: data.trip.createdAt },
+      { id: 'unknown', description: '', amount: 10000, currency: 'TWD', currencyAssumed: true, fxRate: 1, fxSource: 'base', amountInBase: 10000, paidBy: a, sharedWith: [a], createdAt: data.trip.createdAt },
+    ]
+    return data
+  }
+  it.each([
+    ['needs-upload-prompt', 'upload'], ['new-upload-prompt', 'new'],
+    ['conflict-prompt', 'new'], ['conflict-prompt', 'overwrite'], ['manual', 'manual'],
+  ])('gates %s / %s and resolves only the uploaded copy', async (type, choice) => {
+    const local = currencyData()
+    const remote = type === 'conflict-prompt' ? clone(local) : content()
+    const s = await setup({ local, remote: ['needs-upload-prompt', 'manual'].includes(type) ? [] : [remote] })
+    const stored = s.storage.getItem(STORAGE_KEY), before = s.source.getLocalTrip()
+    if (choice === 'manual') { await s.sync.choose('later'); await s.sync.uploadLocal() }
+    else { expect(s.sync.dialog.value.type).toBe(type); await s.sync.choose(choice) }
+    expect(s.sync.dialog.value.type).toBe('upload-currency')
+    expect(s.store.createTrip).not.toHaveBeenCalled(); expect(s.store.saveChanges).not.toHaveBeenCalled()
+    await s.sync.choose('confirm-upload', 'USD')
+    expect(s.sync.dialog.value.type).toBe('upload-currency')
+    expect(s.store.createTrip).not.toHaveBeenCalled(); expect(s.store.saveChanges).not.toHaveBeenCalled()
+    await s.sync.choose('confirm-upload', 'KRW'); await tick()
+    const uploaded = choice === 'overwrite' ? s.store.saveChanges.mock.calls[0][1] : s.store.createTrip.mock.calls[0][0]
+    expect(uploaded.trip.baseCurrency).toBe('TWD')
+    expect(uploaded.trip.expenses[0]).toEqual(local.trip.expenses[0])
+    expect(uploaded.trip.expenses[1]).toMatchObject({ currency: 'KRW', fxRate: 0.025, fxSource: 'official', amountInBase: 250 })
+    expect(uploaded.trip.expenses[1]).not.toHaveProperty('currencyAssumed')
+    const cloud = tripToCloud(uploaded, 'o'), loaded = cloudToTrip(cloud)
+    expect(cloud.expenses[0].data).toMatchObject({ currency: 'KRW', amount: 15000, fxRate: 0.024, amountInBase: 360 })
+    expect(loaded.trip.expenses.find(e => e.id === 'won')).toEqual(local.trip.expenses[0])
+    expect(loaded.trip.expenses.find(e => e.id === 'unknown')).not.toHaveProperty('currencyAssumed')
+    expect(s.storage.getItem(STORAGE_KEY)).toBe(stored)
+    expect(s.source.getLocalTrip()).toEqual(before)
+    s.auth.user.value = null; expect(s.source.data.value).toEqual(before)
+  })
+  it.each(['later', 'cloud', 'skip'])('does not prompt for non-upload choice %s', async choice => {
+    const local = currencyData(), remote = content()
+    const s = await setup({ local, remote: choice === 'later' ? [] : [remote] })
+    await s.sync.choose(choice); await tick()
+    expect(s.sync.dialog.value).toBeNull(); expect(s.store.createTrip).not.toHaveBeenCalled()
+    expect(s.store.saveChanges).not.toHaveBeenCalled()
+  })
+  it('goes back without writing and cancels the manual step', async () => {
+    const s = await setup({ local: currencyData() })
+    const plan = clone(s.sync.dialog.value), before = s.source.getLocalTrip()
+    await s.sync.choose('upload'); await s.sync.choose('cancel')
+    expect(s.sync.dialog.value).toEqual(plan)
+    await s.sync.choose('later'); await s.sync.uploadLocal(); await s.sync.choose('cancel')
+    expect(s.sync.dialog.value).toBeNull(); expect(s.source.getLocalTrip()).toEqual(before)
+    expect(s.store.createTrip).not.toHaveBeenCalled(); expect(s.store.saveChanges).not.toHaveBeenCalled()
+  })
+  it('creates an empty new trip without the currency step', async () => {
+    const s = await setup({ local: content() })
+    await s.sync.choose('later'); await s.sync.newTrip(); await tick()
+    expect(s.store.createTrip).toHaveBeenCalledOnce(); expect(s.sync.dialog.value).toBeNull()
   })
 })
 
@@ -184,7 +251,7 @@ describe('live subscriptions and queued edits', () => {
     const before = clone(s.source.data.value)
     expect(s.source.renameTrip('No')).toBe(false); expect(s.source.addMember('No')).toBe(false)
     expect(s.source.removeMember(s.source.members.value[0].id)).toBe(false)
-    expect(s.source.addExpense({})).toBe(false); expect(s.source.removeExpense('x')).toBe(false)
+    expect(s.source.addExpense({})).toBe(false); expect(s.source.updateExpense('x', {})).toBe(false); expect(s.source.removeExpense('x')).toBe(false)
     expect(s.source.restoreDefaults()).toBe(false); expect(s.source.applyOfficialRates({ rates: {} })).toBe(false)
     expect(s.source.data.value).toEqual(before); expect(s.store.saveChanges).not.toHaveBeenCalled()
     s.emit(id, { trip: { ...trip, roles: { o: 'editor' } } })

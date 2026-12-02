@@ -4,6 +4,7 @@ import { defaultTrip, makeId } from '../lib/storage'
 import { lazyCloudStore } from '../lib/lazyCloudStore'
 import { roleOf, sameValue } from '../lib/cloudTrip'
 import { planLogin } from '../lib/loginPlan'
+import { resolveUploadCurrency } from '../lib/uploadCurrency'
 import { parseJoinHash } from '../lib/invite'
 
 const clone = value => JSON.parse(JSON.stringify(value))
@@ -144,14 +145,30 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       } catch (cause) { if (token === epoch) { busy.value = false; fail(cause) } }
     }
   }
-  async function choose(choice) {
+  function promptUpload(asNew, previousPlan = null) {
+    if (!user || busy.value) return
+    dialog.value = { type: 'upload-currency', data: source.getLocalTrip(), asNew, previousPlan }
+  }
+  async function choose(choice, currency) {
     if (!user || busy.value || !dialog.value) return
     const plan = dialog.value
+    if (plan.type === 'upload-currency') {
+      if (choice === 'cancel') { dialog.value = plan.previousPlan; return }
+      if (choice !== 'confirm-upload') return
+      const resolved = resolveUploadCurrency(plan.data, currency)
+      if (!resolved) return
+      dialog.value = null
+      await upload(resolved, plan.asNew)
+      return
+    }
     if (choice === 'overwrite' && !plan.canOverwrite) return
+    if (['upload', 'new', 'overwrite'].includes(choice)) {
+      promptUpload(choice === 'new', plan)
+      return
+    }
     dialog.value = null
     if (choice === 'later') { status.value = 'local'; return }
     if (choice === 'cloud' || choice === 'skip') await selectTrip(plan.id)
-    else await upload(source.getLocalTrip(), choice === 'new')
   }
   async function prepareJoin(token) {
     if (!pending) return
@@ -251,6 +268,6 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   }
   return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claims, myClaimId, choose, selectTrip,
     claimMember: memberId => changeClaim('claimMember', memberId), unclaimMember: uid => changeClaim('unclaimMember', uid),
-    newTrip: () => upload(defaultTrip()), uploadLocal: () => upload(source.getLocalTrip(), true), retry, stop,
+    newTrip: () => upload(defaultTrip()), uploadLocal: () => { if (!dialog.value) promptUpload(true) }, retry, stop,
     confirmJoin, closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
 }

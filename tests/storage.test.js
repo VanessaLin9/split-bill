@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BACKUP_KEY, STORAGE_KEY, V2_KEY, defaultTrip, loadTrip } from '../src/lib/storage'
+import { BACKUP_KEY, STORAGE_KEY, V2_KEY, defaultTrip, loadTrip, sanitizeV3, migrateV2 } from '../src/lib/storage'
 import { SUPPORTED_CURRENCIES } from '../src/config/currencies'
 import { getFinalSettlements, getOwedBreakdown, getTotal } from '../src/lib/settlement'
 
@@ -20,7 +20,7 @@ describe('v3 storage', () => {
     expect(data.schemaVersion).toBe(3)
     expect(data.trip.baseCurrency).toBe('TWD')
     expect(data.trip.currencies).toEqual(SUPPORTED_CURRENCIES)
-    expect(data.trip.expenses[0]).toMatchObject({ currency: 'TWD', fxRate: 1, fxSource: 'base', amountInBase: 100 })
+    expect(data.trip.expenses[0]).toMatchObject({ currency: 'TWD', currencyAssumed: true, fxRate: 1, fxSource: 'base', amountInBase: 100 })
     expect(getTotal(data.trip.expenses)).toBe(getTotal(v2.trip.expenses))
     expect(getOwedBreakdown(data.trip.expenses)).toEqual(getOwedBreakdown(v2.trip.expenses))
     expect(getFinalSettlements(data.trip.expenses)).toEqual(getFinalSettlements(v2.trip.expenses))
@@ -31,8 +31,16 @@ describe('v3 storage', () => {
     const storage = memoryStorage({ members: '["A","B"]', expenses: JSON.stringify([{ amount: 30, paidBy: 'A', sharedWith: ['A', 'B'] }]) })
     const data = loadTrip(storage)
     expect(data.trip.members.map(m => m.name)).toEqual(['A', 'B'])
-    expect(data.trip.expenses[0]).toMatchObject({ amount: 30, currency: 'TWD', amountInBase: 30 })
+    expect(data.trip.expenses[0]).toMatchObject({ amount: 30, currency: 'TWD', currencyAssumed: true, amountInBase: 30 })
     expect(storage.getItem('members')).toBe('["A","B"]')
+  })
+  it('marks missing/invalid currencies, retains markers, and distinguishes explicit TWD', () => {
+    const data = defaultTrip(), a = data.trip.members[0].id
+    data.trip.expenses = [undefined, 'invalid', 'TWD'].map((currency, id) => ({ id: String(id), amount: 15000, paidBy: a, sharedWith: [a], currency }))
+    const clean = sanitizeV3(data)
+    expect(clean.trip.expenses.map(e => e.currencyAssumed)).toEqual([true, true, undefined])
+    expect(sanitizeV3(clean)).toEqual(clean)
+    expect(migrateV2(data).trip.expenses.map(e => e.currencyAssumed)).toEqual([true, true, undefined])
   })
   it('backs up corrupt v3 and falls back to v2', () => {
     const v2 = { schemaVersion: 2, trip: { members: [{ id: 'a', name: 'A' }], expenses: [] } }

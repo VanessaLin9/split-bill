@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue'
-import { CURRENCIES, SUPPORTED_CURRENCIES } from '../config/currencies'
-import { getOfficialRate } from '../lib/fx'
+import { SUPPORTED_CURRENCIES } from '../config/currencies'
+import { editedExpense, officialSnapshot, validExpense } from '../lib/expense'
 import { defaultTrip, loadTrip, makeId, saveTrip } from '../lib/storage'
 
 const data = ref(loadTrip())
@@ -34,17 +34,21 @@ export function useTrip() {
   }
   function addExpense({ amount, paidBy, description, sharedWith, currency }) {
     if (readOnly.value) return false
-    const number = Number(amount)
-    const ids = new Set(members.value.map(member => member.id))
-    const factor = 10 ** CURRENCIES[currency]
-    const rate = getOfficialRate(currency, trip.value)
-    if (amount === '' || amount === null || !valid(number) || !Number.isInteger(Math.round(number * factor * 1e8) / 1e8) || !valid(rate) ||
-      !SUPPORTED_CURRENCIES.includes(currency) || !ids.has(paidBy) ||
-      !Array.isArray(sharedWith) || !sharedWith.length || sharedWith.some(id => !ids.has(id))) return false
-    expenses.value.push({ id: makeId(), amount: number, currency, fxRate: rate,
-      fxSource: currency === trip.value.baseCurrency ? 'base' : 'official',
-      amountInBase: Number((number * rate).toPrecision(10)), paidBy,
+    const draft = { amount, paidBy, description, sharedWith, currency }
+    if (!validExpense(draft, trip.value)) return false
+    const snapshot = officialSnapshot(amount, currency, trip.value)
+    if (!snapshot) return false
+    expenses.value.push({ id: makeId(), amount: Number(amount), currency, ...snapshot, paidBy,
       sharedWith: [...new Set(sharedWith)], description: description || '', createdAt: new Date().toISOString() })
+    persist(); return true
+  }
+  function updateExpense(id, patch) {
+    if (readOnly.value || !patch || typeof patch !== 'object') return false
+    const index = expenses.value.findIndex(expense => expense.id === id)
+    if (index < 0) return false
+    const next = editedExpense(expenses.value[index], patch, trip.value)
+    if (!next) return false
+    expenses.value[index] = next
     persist(); return true
   }
   function removeExpense(id) {
@@ -86,6 +90,6 @@ export function useTrip() {
     readOnly.value = false
   }
   function getLocalTrip() { return clone(localData || data.value) }
-  return { readOnly, setReadOnly: value => { readOnly.value = value }, data, trip, members, expenses, addMember, removeMember, addExpense, removeExpense,
+  return { readOnly, setReadOnly: value => { readOnly.value = value }, data, trip, members, expenses, addMember, removeMember, addExpense, updateExpense, removeExpense,
     applyOfficialRates, restoreDefaults, renameTrip, setCloudTrip, endCloudSession, getLocalTrip }
 }
