@@ -14,6 +14,7 @@ vi.mock('../src/components/ExpensesPanel.vue', () => ({ default: { render: () =>
 vi.mock('../src/components/OfficialRates.vue', () => ({ default: { render: () => null } }))
 vi.mock('../src/components/AuthButton.vue', () => ({ default: { render: () => null } }))
 vi.mock('../src/components/SyncDialog.vue', () => ({ default: { render: () => null } }))
+vi.mock('../src/components/MobileHeader.vue', () => ({ default: { render: () => null } }))
 vi.mock('../src/components/TripSwitcher.vue', () => ({ default: { render: () => null } }))
 vi.mock('../src/components/SettlementPanel.vue', () => ({ default: {
   props: ['displayCurrency'], emits: ['update:displayCurrency'],
@@ -51,9 +52,9 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
 }
 
 describe('conditional account view in App', () => {
-  it('shows five compact mobile tabs to a claimed cloud viewer', async () => {
+  it('shows four compact mobile tabs to a claimed cloud viewer', async () => {
     const s = await setup()
-    expect(view.find('button').filter(button => button.props.class?.includes('h-14'))).toHaveLength(5)
+    expect(view.find('button').filter(button => button.props.class?.includes('h-14'))).toHaveLength(4)
     s.click('我的帳務'); await tick()
     expect(view.text()).toContain('我的總付款')
     expect(view.find('article')).toHaveLength(1)

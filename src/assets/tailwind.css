@@ -5,3 +5,13 @@
 body {
     color: black;
 }
+/* Mobile uses one viewport and one scroll pane; dialogs stay above its nav. */
+@media (max-width: 1023px) {
+  body { display: block; min-width: 0; min-height: 0; }
+  #app { text-align: left; }
+  button, select, input:not([type="checkbox"]), summary { min-height: 44px; }
+  button { min-width: 44px; }
+  input:not([type="checkbox"]), select { font-size: max(1rem, 16px); }
+  [role="dialog"] { max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow-y: auto; overflow-wrap: anywhere; }
+  [data-page] { overflow-wrap: anywhere; }
+}

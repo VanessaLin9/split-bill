@@ -27,7 +27,7 @@
             </span>
           </div>
           <button v-if="!readOnly"
-            @click="$emit('remove', expense.id)"
+            :aria-label="t('removeExpense')" @click="$emit('remove', expense.id)"
             class="text-red-400 hover:text-red-300 p-1"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

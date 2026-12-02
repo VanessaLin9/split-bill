@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, ref } from 'vue'
+import { mount, withRender } from './helpers/vueRenderer'
+import { translations } from '../src/config/translation'
+import appSource from '../src/App.vue?raw'
+import headerSource from '../src/components/MobileHeader.vue?raw'
+import menuSource from '../src/components/MenuDialog.vue?raw'
+import addSource from '../src/components/AddExpensePanel.vue?raw'
+import expensesSource from '../src/components/ExpensesPanel.vue?raw'
+import settlementSource from '../src/components/SettlementPanel.vue?raw'
+import membersSource from '../src/components/MembersPanel.vue?raw'
+import ratesSource from '../src/components/OfficialRates.vue?raw'
+import mineSource from '../src/components/MyAccountPanel.vue?raw'
+import syncSource from '../src/components/SyncDialog.vue?raw'
+import joinSource from '../src/components/JoinDialog.vue?raw'
+
+const session = vi.hoisted(() => ({ auth: null, sync: null }))
+vi.mock('../src/composable/useAuth', () => ({ useAuth: () => session.auth }))
+vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: () => session.sync }))
+vi.mock('../src/lib/fx', async original => ({ ...await original(), fetchOfficialRates: vi.fn().mockRejectedValue(new Error('offline')) }))
+let view, source
+const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); await nextTick() }
+const t = key => translations.zh[key]
+afterEach(() => { view?.unmount(); source?.endCloudSession(); view = source = null; vi.unstubAllGlobals() })
+const buttons = () => view.find('button')
+const navButtons = () => view.find('button', view.find('nav')[0])
+function click(text) {
+  const button = buttons().find(button => view.text(button).trim() === text)
+  expect(button, text).toBeTruthy(); button.props.onClick()
+}
+const byLabel = label => buttons().find(button => button.props['aria-label'] === label)
+const field = label => [...view.find('input'), ...view.find('select')].find(input => input.props['aria-label'] === label)
+
+async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh' } = {}) {
+  const storage = new Map([['language', language]])
+  vi.stubGlobal('localStorage', { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: width, visualViewport: Object.assign(new EventTarget(), { height }) }))
+  vi.stubGlobal('alert', vi.fn()); vi.stubGlobal('confirm', vi.fn(() => true))
+  vi.resetModules()
+  source = (await import('../src/composable/useTrip')).useTrip()
+  const data = source.getLocalTrip()
+  data.trip.name = 'A very long trip name 日本旅行 '.repeat(5)
+  source.setCloudTrip(data, vi.fn()); source.setReadOnly(cloud && role === 'viewer')
+  session.auth = { configured, user: ref(signedIn ? { uid: 'me', displayName: 'Vanessa', email: 'v@example.com' } : null),
+    status: ref('ready'), error: ref(''), start: vi.fn(), stop: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }
+  session.sync = { activeId: ref(cloud ? data.trip.id : ''), role: ref(role), people: ref([]), myClaimId: ref(''),
+    banner: ref(''), join: ref(null), trips: ref([{ id: data.trip.id, name: data.trip.name }, { id: 'second', name: 'Second' }]),
+    status: ref(cloud ? 'synced' : 'local'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
+    selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn() }
+  for (const [path, raw] of [
+    ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
+    ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
+  ]) {
+    const component = (await import(`../src/components/${path}.vue`)).default
+    component.render = withRender(component, raw).render
+  }
+  const App = (await import('../src/App.vue')).default
+  view = mount(withRender(App, appSource)); await tick()
+  return session
+}
+
+describe('mobile shell and navigation', () => {
+  it.each([
+    { width: 375, height: 667, language: 'zh' }, { width: 390, height: 844, language: 'zh' },
+    { width: 375, height: 667, language: 'en' }, { width: 390, height: 844, language: 'en' },
+  ])('orders five short tabs with amount first at %o', async ({ width, height, language }) => {
+    await setup({ role: 'editor', language, width, height })
+    const tr = key => translations[language][key]
+    expect(navButtons().map(button => view.text(button))).toEqual(['tabAdd', 'tabExpenses', 'tabSettlement', 'tabMembers', 'tabMine'].map(tr))
+    expect(navButtons()[0].props['aria-current']).toBe('page')
+    expect(view.find('main')[0].props.class).toContain('min-h-0')
+    expect(view.find('main')[0].props.class).toContain('overflow-y-auto')
+    expect(view.find('input').some(input => input.props['aria-label'] === tr('amount'))).toBe(true)
+    expect(view.text()).not.toContain(tr('totalExpenses'))
+    expect(view.text()).not.toContain(tr('memberManagement'))
+    expect(view.find('details')[0].props.open).toBeUndefined()
+  })
+  it.each([{ configured: false, signedIn: false, cloud: false }, { signedIn: false, cloud: false }, { cloud: false }])('offers four local tabs for %o', async options => {
+    await setup(options)
+    expect(navButtons().map(button => view.text(button))).toEqual(['記帳', '明細', '結算', '成員'])
+    expect(view.text()).toContain('本機')
+  })
+  it('hides log for viewers and falls back when permissions change', async () => {
+    const s = await setup()
+    expect(field('金額')).toBeTruthy()
+    s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
+    expect(navButtons().map(button => view.text(button))).toEqual(['明細', '結算', '成員', '我的帳務'])
+    expect(navButtons()[0].props['aria-current']).toBe('page')
+    expect(field('金額')).toBeUndefined()
+    click('我的帳務'); await tick(); click('這是我'); await tick()
+    expect(view.text()).toContain('成員管理')
+    expect(buttons().some(button => view.text(button) === '這是我')).toBe(true)
+  })
+  it('can save a local expense through log and find its original amount in list', async () => {
+    await setup({ configured: false, signedIn: false, cloud: false, width: 375, height: 667 })
+    field('金額').props.onInput({ target: { value: '150' } })
+    field('付款人').props.onChange({ target: { value: source.members.value[0].id } })
+    field('項目說明').props.onInput({ target: { value: 'Lunch' } })
+    view.find('input').find(input => input.props.type === 'checkbox').props.onChange()
+    await tick()
+    view.find('form')[0].props.onSubmit({ preventDefault() {} }); await tick()
+    expect(source.expenses.value).toHaveLength(1)
+    click('明細'); await tick(); expect(view.text()).toContain('Lunch'); expect(view.text()).toContain('NT$150')
+    expect(view.find('nav')[0].parent).toBe(view.find('main')[0].parent)
+    window.visualViewport.height = 350; window.visualViewport.dispatchEvent(new Event('resize')); await tick()
+    expect(view.find('nav')[0].parent.props.style.height).toBe('350px')
+  })
+  it('updates data, title, role and tabs together on a trip snapshot and restores local on sign-out', async () => {
+    const s = await setup()
+    byLabel(t('myTrips')).props.onClick(); await tick()
+    click('Second'); await tick(); expect(s.sync.selectTrip).toHaveBeenCalledWith('second')
+    s.sync.busy.value = true; s.sync.activeId.value = 'second'; source.setReadOnly(true); await tick()
+    expect(field('金額')).toBeUndefined(); expect(view.text()).toContain(t('cloudLoading'))
+    const data = source.getLocalTrip(); data.trip.id = 'second'; data.trip.name = 'Second'; data.trip.members = [{ id: 'b', name: 'Bob' }]
+    source.setCloudTrip(data, vi.fn()); s.sync.role.value = 'viewer'; s.sync.busy.value = false; await tick()
+    expect(view.text()).not.toContain('A very long trip'); expect(navButtons().some(button => view.text(button) === '記帳')).toBe(false)
+    click('成員'); await tick(); expect(view.text()).toContain('Bob')
+    click('我的帳務'); await tick()
+    s.auth.user.value = null; s.sync.activeId.value = ''; s.sync.status.value = 'local'; source.endCloudSession(); await tick()
+    expect(navButtons().map(button => view.text(button))).toEqual(['記帳', '明細', '結算', '成員'])
+    expect(view.text()).not.toContain('Second'); expect(view.text()).not.toContain('Bob'); expect(view.text()).toContain('本機')
+  })
+  it('shows foreign FX failures and refresh in the form, without changing amount entry', async () => {
+    const s = await setup()
+    source.trip.value.fxRates.USD = { rate: 32, source: 'official' }
+    field('幣別').props.onChange({ target: { value: 'USD' } }); await tick()
+    expect(view.text()).toContain('1 USD = 32 TWD')
+    expect(view.text()).toContain(t('ratesUnavailable'))
+    const refresh = buttons().find(button => view.text(button) === t('refreshRates'))
+    refresh.props.onClick(); await tick(); expect(view.text()).toContain(t('ratesUnavailable'))
+    source.trip.value.fxRates = {}; await tick()
+    expect(view.text()).toContain(t('noRateForExpense'))
+    expect(buttons().find(button => button.props.type === 'submit').props.disabled).toBe(true)
+    s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
+    click('成員'); await tick(); expect(view.find('input')).toHaveLength(0)
+  })
+  it('keeps invitation login, confirmation and retry above the mobile navigation', async () => {
+    const s = await setup({ signedIn: false, cloud: false })
+    s.sync.join.value = { state: 'logged-out' }; await tick()
+    expect(view.text()).toContain(t('joinLoggedOut')); click(t('joinSignIn')); expect(s.auth.signIn).toHaveBeenCalledOnce()
+    s.sync.join.value = { state: 'confirm', tripName: 'Invited', role: 'viewer' }; await tick()
+    expect(view.text()).toContain('Invited'); click(t('joinTrip')); expect(s.sync.confirmJoin).toHaveBeenCalledOnce()
+    s.sync.join.value = { state: 'offline' }; await tick(); click(t('retrySync')); expect(s.sync.retryJoin).toHaveBeenCalledOnce()
+    click(t('close')); expect(s.sync.closeJoin).toHaveBeenCalledOnce()
+    expect(view.find('nav')).toHaveLength(1)
+  })
+  it('keeps sync errors and retry readable without a normal status row', async () => {
+    const s = await setup()
+    expect(view.text()).not.toContain(t('synced'))
+    s.sync.status.value = 'error'; s.sync.error.value = 'unavailable'; await tick()
+    expect(view.text()).toContain('unavailable'); click('重試'); expect(s.sync.retry).toHaveBeenCalledOnce()
+    s.sync.status.value = 'offline'; await tick(); expect(view.text()).toContain(t('offline'))
+  })
+})
+
+describe('mobile trip and account menus', () => {
+  it.each([
+    { configured: false, signedIn: false, cloud: false },
+    { signedIn: false, cloud: false }, { cloud: false }, { role: 'owner' }, { role: 'editor' }, { role: 'viewer' },
+  ])('keeps language reachable and filters account controls for %o', async options => {
+    const s = await setup(options)
+    const account = s.auth.configured && s.auth.user.value
+    expect(!!byLabel(t('accountMenu'))).toBe(!!account)
+    expect(buttons().some(button => view.text(button) === t('signIn'))).toBe(s.auth.configured && !s.auth.user.value)
+    byLabel(t(account ? 'accountMenu' : 'settings')).props.onClick(); await tick()
+    expect(view.find('section')[0].props.role).toBe('dialog')
+    expect(view.text()).toContain('語言 · English')
+    expect(buttons().some(button => view.text(button) === '登出')).toBe(!!account)
+    if (account) { expect(view.text()).toContain('v@example.com'); click('登出'); await tick(); expect(s.auth.signOut).toHaveBeenCalledOnce() }
+    else { click('語言 · English'); await tick(); expect(view.text()).toContain('Language'); click('Close') }
+  })
+  it.each(['owner', 'editor', 'viewer'])('filters trip actions for %s', async role => {
+    await setup({ role })
+    byLabel(t('myTrips')).props.onClick(); await tick()
+    expect(view.text()).toContain('目前旅遊'); expect(view.text()).toContain(source.trip.value.name)
+    expect(view.find('input').some(input => input.props.id === 'mobile-trip-name')).toBe(role !== 'viewer')
+    for (const key of ['shareTrip', 'restoreDefaults']) expect(buttons().some(button => view.text(button) === t(key))).toBe(role !== 'viewer')
+    expect(buttons().some(button => view.text(button) === t('deleteTrip'))).toBe(role === 'owner')
+    expect(buttons().some(button => view.text(button) === t('leaveTrip'))).toBe(role !== 'owner')
+    for (const key of ['accountMembers', 'newTrip', 'uploadAsNew']) expect(view.text()).toContain(t(key))
+  })
+  it('offers only local-capable trip settings when unconfigured, retaining restore confirmation', async () => {
+    await setup({ configured: false, signedIn: false, cloud: false })
+    byLabel(t('myTrips')).props.onClick(); await tick()
+    for (const key of ['shareTrip', 'accountMembers', 'newTrip', 'uploadAsNew', 'deleteTrip']) expect(view.text()).not.toContain(t(key))
+    click(t('restoreDefaults')); await tick(); expect(confirm).toHaveBeenCalledWith(t('confirmRestore'))
+  })
+  it('hides rename and restore during read-only, and forwards existing create/upload actions', async () => {
+    const s = await setup(); source.setReadOnly(true); await tick()
+    byLabel(t('myTrips')).props.onClick(); await tick()
+    expect(view.text()).not.toContain(t('renameTrip')); expect(view.text()).not.toContain(t('restoreDefaults'))
+    click(t('newTrip')); await tick(); expect(s.sync.newTrip).toHaveBeenCalledOnce()
+    byLabel(t('myTrips')).props.onClick(); await tick(); click(t('uploadAsNew')); await tick(); expect(s.sync.uploadLocal).toHaveBeenCalledOnce()
+  })
+})
