@@ -3,6 +3,11 @@ import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import AddExpensePanel from '../src/components/AddExpensePanel.vue'
 import ExpensesPanel from '../src/components/ExpensesPanel.vue'
+import SettlementPanel from '../src/components/SettlementPanel.vue'
+import { defaultTrip } from '../src/lib/storage'
+import { tripToCloud, cloudToTrip } from '../src/lib/cloudTrip'
+import { resolveUploadCurrency } from '../src/lib/uploadCurrency'
+import { getTotal, getOwedBreakdown, getFinalSettlements } from '../src/lib/settlement'
 import OfficialRates from '../src/components/OfficialRates.vue'
 import { translations } from '../src/config/translation'
 import { SUPPORTED_CURRENCIES } from '../src/config/currencies'
@@ -31,6 +36,21 @@ describe('simplified currency UI', () => {
     expect(html).not.toContain('1 KRW =')
     expect(html).toContain(`A → A: ${formatMoney(25000, 'KRW')}`)
     expect(html).toContain(`B → A: ${formatMoney(25000, 'KRW')}`)
+  })
+
+  it('shows the uploaded and reloaded KRW 15,000 snapshot and labels the TWD settlement total as converted', async () => {
+    const local = defaultTrip(), a = local.trip.members[0].id
+    local.trip.fxRates = { KRW: { rate: 0.025, source: 'official' } }
+    local.trip.expenses = [{ id: 'meal', currency: 'KRW', amount: 15000, fxRate: 0.024, fxSource: 'manual', amountInBase: 360, paidBy: a, sharedWith: [a] }]
+    const uploaded = resolveUploadCurrency(local, 'KRW'), loaded = cloudToTrip(tripToCloud(uploaded, 'owner'))
+    const memberNames = Object.fromEntries(loaded.trip.members.map(m => [m.id, m.name]))
+    const html = await render(ExpensesPanel, { expenses: loaded.trip.expenses, trip: loaded.trip, memberNames, t: t('zh') })
+    expect(html).toContain(formatMoney(15000, 'KRW'))
+    expect(html).toContain('約 NT$360'); expect(html).not.toContain('NT$15,000')
+    const settlement = await render(SettlementPanel, { expenses: loaded.trip.expenses, members: loaded.trip.members,
+      trip: loaded.trip, memberNames, displayCurrency: 'TWD', t: t('zh'), totalExpenses: getTotal(loaded.trip.expenses),
+      expenseBreakdown: getOwedBreakdown(loaded.trip.expenses), finalSettlements: getFinalSettlements(loaded.trip.expenses) })
+    expect(settlement).toContain('約合 NT$360')
   })
 
   it('shows no estimate for TWD, even when the trip base is not TWD', async () => {

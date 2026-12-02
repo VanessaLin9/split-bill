@@ -12,14 +12,23 @@ describe('cloud v3 conversion', () => {
   })
   it('keeps historical rate snapshots and separates account fields from local data', () => {
     const data = defaultTrip(), a = data.trip.members[0].id
-    data.trip.expenses = [{ id: 'e', amount: 10, currency: 'KRW', fxRate: 0.024, amountInBase: 0.24,
-      fxSource: 'manual', paidBy: a, sharedWith: [a], createdAt: '2026-01-01' }]
+    data.trip.expenses = [{ id: 'e', amount: 15000, currency: 'KRW', fxRate: 0.024, amountInBase: 360,
+      fxSource: 'manual', description: '', paidBy: a, sharedWith: [a], createdAt: '2026-01-01' }]
     const cloud = tripToCloud(data, 'owner'), loaded = cloudToTrip(cloud)
     expect(cloud.trip).toMatchObject({ ownerUid: 'owner', memberUids: ['owner'], roles: {}, schemaVersion: 3 })
     expect(cloud.trip).not.toHaveProperty('memberOrder'); expect(cloud.trip).not.toHaveProperty('expenseOrder')
     expect(loaded.trip).not.toHaveProperty('ownerUid'); expect(loaded.trip).not.toHaveProperty('roles')
-    expect(loaded.trip.expenses[0]).toMatchObject({ fxRate: 0.024, amountInBase: 0.24, fxSource: 'manual' })
+    expect(cloud.expenses[0].data).toMatchObject({ currency: 'KRW', amount: 15000, fxRate: 0.024, amountInBase: 360, fxSource: 'manual' })
+    expect(loaded.trip.expenses[0]).toEqual(data.trip.expenses[0])
     expect(loaded.trip.members.map(m => m.order)).toEqual([0, 1, 2])
+  })
+  it('preserves assumed currency markers until explicitly resolved', () => {
+    const data = defaultTrip(), a = data.trip.members[0].id
+    data.trip.expenses = [{ id: 'e', amount: 15000, paidBy: a, sharedWith: [a] }]
+    const cloud = tripToCloud(data, 'o'), loaded = cloudToTrip(cloud)
+    expect(cloud.expenses[0].data).toMatchObject({ currency: 'TWD', currencyAssumed: true })
+    expect(loaded.trip.expenses[0].currencyAssumed).toBe(true)
+    expect(tripToCloud(loaded, 'o').expenses[0].data.currencyAssumed).toBe(true)
   })
   it('orders members numerically then by id, expenses by timestamp then id', () => {
     const data = defaultTrip(), cloud = tripToCloud(data, 'owner')

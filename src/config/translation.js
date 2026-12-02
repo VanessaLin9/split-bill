@@ -149,7 +149,23 @@ export const translations = {
       displayCurrency: '顯示幣別',
       approximateAmount: '約 {amount}',
       approximateTwdUnavailable: '暫無官方匯率可估算台幣金額',
-      restoreSuccess: '已恢復預設設定！'
+      restoreSuccess: '已恢復預設設定！',
+      uploadCurrencyTitle: '確認上傳幣別',
+      uploadCurrencyCount: '{count} 筆{currency}',
+      currencySummarySeparator: '、',
+      mainCurrency: '主要幣別',
+      currencyUnmarked: '未標示幣別',
+      currencyTWD: '台幣',
+      currencyKRW: '韓元',
+      currencyUSD: '美元',
+      currencyJPY: '日圓',
+      currencyEUR: '歐元',
+      uploadCurrencyHelp: '未標示幣別的花費將套用主要幣別與官方匯率；已標示幣別的花費保持原樣。結算仍以台幣計算。',
+      uploadRateRequired: '此主要幣別尚無官方匯率，無法確認上傳。請選擇可用幣別，或取消並更新官方匯率後重試。',
+      uploadConfirm: '確認並上傳',
+      editExpense: '編輯花費',
+      editExpenseTitle: '編輯花費',
+      saveChanges: '儲存變更'
     },
     en: {
       signIn: 'Sign in',
@@ -301,6 +317,22 @@ export const translations = {
       displayCurrency: 'Display currency',
       approximateAmount: 'approx. {amount}',
       approximateTwdUnavailable: 'Official rate unavailable to estimate TWD',
-      restoreSuccess: 'Default settings restored!'
+      restoreSuccess: 'Default settings restored!',
+      uploadCurrencyTitle: 'Confirm upload currency',
+      uploadCurrencyCount: '{count} expenses: {currency}',
+      currencySummarySeparator: ', ',
+      mainCurrency: 'Main currency',
+      currencyUnmarked: 'unmarked currency',
+      currencyTWD: 'Taiwan dollars',
+      currencyKRW: 'Korean won',
+      currencyUSD: 'US dollars',
+      currencyJPY: 'Japanese yen',
+      currencyEUR: 'Euros',
+      uploadCurrencyHelp: 'Unmarked expenses use the main currency and official rate. Expenses with a currency keep their saved values. Settlement stays in TWD.',
+      uploadRateRequired: 'No official rate for this main currency. Choose an available currency, or cancel and refresh official rates before retrying.',
+      uploadConfirm: 'Confirm and upload',
+      editExpense: 'Edit expense',
+      editExpenseTitle: 'Edit expense',
+      saveChanges: 'Save changes'
     }
   }

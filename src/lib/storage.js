@@ -100,9 +100,10 @@ export function migrateLegacy(membersValue, expensesValue) {
           expense.sharedWith.some(name => typeof name !== 'string' || !name.trim())) continue
       const paidBy = ensureMember(expense.paidBy)
       const sharedWith = [...new Set(expense.sharedWith.map(ensureMember))]
-      data.trip.expenses.push({ id: makeId(), amount, paidBy, sharedWith,
+      data.trip.expenses.push({ ...expense, id: makeId(), amount, paidBy, sharedWith,
         description: typeof expense.description === 'string' ? expense.description : '',
-        createdAt: data.trip.createdAt })
+        createdAt: data.trip.createdAt,
+        ...(!SUPPORTED_CURRENCIES.includes(expense.currency) ? { currencyAssumed: true } : {}) })
     }
   }
   return data
@@ -112,8 +113,11 @@ export function migrateV2(data) {
   const clean = sanitizeV2(data)
   return { ...clean, schemaVersion: 3, trip: { ...clean.trip,
     baseCurrency: 'TWD', currencies: [...SUPPORTED_CURRENCIES], fxRates: {},
-    expenses: clean.trip.expenses.map(expense => ({ ...expense, currency: 'TWD', fxRate: 1,
-      fxSource: 'base', amountInBase: expense.amount })),
+    expenses: clean.trip.expenses.map(expense => {
+      if (SUPPORTED_CURRENCIES.includes(expense.currency)) return expense
+      return { ...expense, currency: 'TWD', currencyAssumed: true, fxRate: 1,
+        fxSource: 'base', amountInBase: expense.amount }
+    }),
   } }
 }
 
@@ -131,7 +135,8 @@ export function sanitizeV3(data) {
       ...(typeof entry.officialDate === 'string' ? { officialDate: entry.officialDate } : {}) }
   }
   const expenses = old.trip.expenses.flatMap(expense => {
-    const currency = expense.currency in CURRENCIES ? expense.currency : baseCurrency
+    const assumed = !SUPPORTED_CURRENCIES.includes(expense.currency)
+    const currency = assumed ? baseCurrency : expense.currency
     const fxRate = Number(expense.fxRate ?? (currency === baseCurrency ? 1 : NaN))
     if (!Number.isFinite(fxRate) || fxRate <= 0) return []
     const fxSource = ['base', 'official', 'manual', 'override'].includes(expense.fxSource)
@@ -139,7 +144,7 @@ export function sanitizeV3(data) {
     // Preserve historical snapshots, including amounts saved with a custom rate.
     const amountInBase = Number.isFinite(expense.amountInBase) && expense.amountInBase > 0
       ? expense.amountInBase : Number((expense.amount * fxRate).toPrecision(10))
-    return [{ ...expense, currency, fxRate, fxSource,
+    return [{ ...expense, ...(assumed ? { currencyAssumed: true } : {}), currency, fxRate, fxSource,
       amountInBase }]
   })
   return { ...old, schemaVersion: 3, trip: { ...old.trip, baseCurrency, currencies, fxRates, expenses } }

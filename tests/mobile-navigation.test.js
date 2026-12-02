@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { mount, withRender } from './helpers/vueRenderer'
+import { formatMoney } from '../src/lib/money'
 import { translations } from '../src/config/translation'
 import appSource from '../src/App.vue?raw'
 import headerSource from '../src/components/MobileHeader.vue?raw'
 import menuSource from '../src/components/MenuDialog.vue?raw'
 import addSource from '../src/components/AddExpensePanel.vue?raw'
+import editSource from '../src/components/EditExpenseDialog.vue?raw'
 import expensesSource from '../src/components/ExpensesPanel.vue?raw'
 import settlementSource from '../src/components/SettlementPanel.vue?raw'
 import membersSource from '../src/components/MembersPanel.vue?raw'
@@ -48,7 +50,7 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
     status: ref(cloud ? 'synced' : 'local'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
     selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn() }
   for (const [path, raw] of [
-    ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
+    ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
@@ -104,6 +106,55 @@ describe('mobile shell and navigation', () => {
     expect(view.find('nav')[0].parent).toBe(view.find('main')[0].parent)
     window.visualViewport.height = 350; window.visualViewport.dispatchEvent(new Event('resize')); await tick()
     expect(view.find('nav')[0].parent.props.style.height).toBe('350px')
+  })
+  it('edits from 明細 at 375×667, keeps Save outside the scroll area, and preserves the converted total', async () => {
+    await setup({ configured: false, signedIn: false, cloud: false, width: 375, height: 667 })
+    source.applyOfficialRates({ rates: { KRW: 0.024 }, fetchedAt: '2026-12-01' })
+    const a = source.members.value[0].id
+    source.addExpense({ amount: 15000, currency: 'KRW', description: 'Lunch', paidBy: a, sharedWith: [a] })
+    click('明細'); await tick()
+    expect(view.text()).toContain(formatMoney(15000, 'KRW')); expect(view.text()).toContain('約 NT$360')
+    const edit = byLabel(t('editExpense'))
+    expect(edit.props.class).toContain('min-h-11'); expect(edit.props.class).toContain('min-w-11')
+    edit.props.onClick(); await tick()
+    const dialog = view.find('section').find(el => el.props.role === 'dialog')
+    expect(dialog).toBeTruthy(); expect(dialog.parent.props.class).toContain('z-40')
+    expect(dialog.props.class).toContain('overflow-hidden')
+    expect(view.find('div', dialog).some(el => el.props.class?.includes('overflow-y-auto'))).toBe(true)
+    expect(field('幣別').props.value).toBe('KRW'); expect(field('金額').props.value).toBe(15000)
+    field('幣別').props.onChange({ target: { value: 'TWD' } })
+    field('項目說明').props.onInput({ target: { value: 'Updated dinner' } }); await tick()
+    window.visualViewport.height = 350; window.visualViewport.dispatchEvent(new Event('resize')); await tick()
+    expect(dialog.parent.props.style.height).toBe('350px')
+    const save = buttons().find(el => view.text(el) === t('saveChanges'))
+    expect(save.parent.props.class).toContain('shrink-0')
+    expect(save.parent.parent.props.class).toContain('min-h-0')
+    view.find('form')[0].props.onSubmit({ preventDefault() {} }); await tick()
+    expect(view.find('section').some(el => el.props.role === 'dialog')).toBe(false)
+    expect(view.text()).toContain('Updated dinner'); expect(view.text()).toContain('NT$15,000')
+    expect(source.expenses.value[0]).toMatchObject({ currency: 'TWD', fxRate: 1, amountInBase: 15000 })
+    click('結算'); await tick(); expect(view.text()).not.toContain('約合')
+    source.updateExpense(source.expenses.value[0].id, { currency: 'KRW' }); await tick()
+    expect(view.text()).toContain('約合 NT$360')
+  })
+  it('keeps a cloud edit draft open when a same-trip snapshot arrives', async () => {
+    await setup()
+    const a = source.members.value[0].id
+    source.addExpense({ amount: 100, currency: 'TWD', description: 'Original', paidBy: a, sharedWith: [a] })
+    click('明細'); await tick(); byLabel(t('editExpense')).props.onClick(); await tick()
+    field('項目說明').props.onInput({ target: { value: 'Draft' } }); await tick()
+    const snapshot = JSON.parse(JSON.stringify(source.data.value)); snapshot.trip.name = 'Remote name'
+    source.setCloudTrip(snapshot, vi.fn()); await tick()
+    expect(field('項目說明').props.value).toBe('Draft'); expect(view.text()).toContain(t('saveChanges'))
+  })
+  it('hides editing from viewers and closes an open edit on permission loss', async () => {
+    const s = await setup()
+    const a = source.members.value[0].id
+    source.addExpense({ amount: 100, currency: 'TWD', paidBy: a, sharedWith: [a] })
+    click('明細'); await tick(); byLabel(t('editExpense')).props.onClick(); await tick()
+    expect(view.text()).toContain(t('saveChanges'))
+    s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
+    expect(byLabel(t('editExpense'))).toBeUndefined(); expect(view.text()).not.toContain(t('saveChanges'))
   })
   it('updates data, title, role and tabs together on a trip snapshot and restores local on sign-out', async () => {
     const s = await setup()

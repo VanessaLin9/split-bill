@@ -67,6 +67,7 @@
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
+    <EditExpenseDialog v-if="editingExpense && !readOnly" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
     <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
     <OfficialRates v-if="isDesktop" :read-only="readOnly" :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="refreshRates(true)" />
 
@@ -129,7 +130,7 @@
             :trip="trip"
             :t="t"
             :memberNames="memberNames"
-            @remove="removeExpense"
+            @remove="removeExpense" @edit="editingId = $event"
           />
 
           <MyAccountPanel v-else-if="activeTab === 'mine' && canViewMine"
@@ -257,7 +258,7 @@
             :t="t"
             :memberNames="memberNames"
             grid
-            @remove="removeExpense"
+            @remove="removeExpense" @edit="editingId = $event"
           />
         </div>
 
@@ -281,6 +282,7 @@ import { useCloudSession } from './composable/useCloudSession'
 import MembersPanel from './components/MembersPanel.vue'
 import AddExpensePanel from './components/AddExpensePanel.vue'
 import ExpensesPanel from './components/ExpensesPanel.vue'
+import EditExpenseDialog from './components/EditExpenseDialog.vue'
 import SettlementPanel from './components/SettlementPanel.vue'
 import MyAccountPanel from './components/MyAccountPanel.vue'
 import OfficialRates from './components/OfficialRates.vue'
@@ -297,7 +299,13 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 const { language, t, toggleLanguage } = useLanguage()
 
 const tripSource = useTrip()
-const { readOnly, trip, members, expenses, renameTrip, addMember: addTripMember, removeMember, addExpense: addNewExpense, removeExpense, restoreDefaults, applyOfficialRates } = tripSource
+const { readOnly, trip, members, expenses, renameTrip, addMember: addTripMember, removeMember, addExpense: addNewExpense, removeExpense, updateExpense, restoreDefaults, applyOfficialRates } = tripSource
+const editingId = ref('')
+const editingExpense = computed(() => expenses.value.find(expense => expense.id === editingId.value))
+function saveExpense(id, patch) {
+  if (updateExpense(id, patch)) editingId.value = ''
+}
+watch([() => trip.value.id, readOnly], () => { editingId.value = '' })
 const auth = useAuth()
 const { user, status: authStatus, error: authError } = auth
 const sync = useCloudSession(auth, tripSource)
