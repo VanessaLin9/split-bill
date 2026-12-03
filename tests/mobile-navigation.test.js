@@ -3,6 +3,8 @@ import { nextTick, ref } from 'vue'
 import { mount, withRender } from './helpers/vueRenderer'
 import { formatMoney } from '../src/lib/money'
 import { translations } from '../src/config/translation'
+import accessSource from '../src/components/AccessScreen.vue?raw'
+import bannerSource from '../src/components/AccessBanner.vue?raw'
 import entrySource from '../src/components/EntryPage.vue?raw'
 import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
 import invitePageSource from '../src/components/JoinDialog.vue?raw'
@@ -20,8 +22,16 @@ import syncSource from '../src/components/SyncDialog.vue?raw'
 import joinSource from '../src/components/JoinDialog.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
+vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
+  subscribeAccess: (uid, next, error) => {
+    session.accessNext = next; session.accessError = error
+    if (session.initialAccessStatus !== 'loading') next({ status: session.initialAccessStatus }, {})
+    return () => {}
+  },
+  ensureUserDoc: () => Promise.resolve(),
+} }))
 vi.mock('../src/composable/useAuth', () => ({ useAuth: () => session.auth }))
-vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: () => session.sync }))
+vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: (auth, source, { access }) => { session.access = access; return session.sync } }))
 vi.mock('../src/lib/fx', async original => ({ ...await original(), fetchOfficialRates: vi.fn().mockRejectedValue(new Error('offline')) }))
 let view, source
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); await nextTick() }
@@ -36,7 +46,8 @@ function click(text) {
 const byLabel = label => buttons().find(button => button.props['aria-label'] === label)
 const field = label => [...view.find('input'), ...view.find('select')].find(input => input.props['aria-label'] === label)
 
-async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh', localChoice = true, authState = 'ready' } = {}) {
+async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh', localChoice = true, authState = 'ready', accessStatus = 'approved' } = {}) {
+  session.initialAccessStatus = accessStatus
   const storage = new Map([['language', language]])
   vi.stubGlobal('localStorage', { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) })
   vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: width, visualViewport: Object.assign(new EventTarget(), { height }) }))
@@ -53,7 +64,7 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
     status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
     selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn(), useLocal: vi.fn(() => { session.sync.join.value = null; session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   for (const [path, raw] of [
-    ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
+    ['AccessScreen', accessSource], ['AccessBanner', bannerSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
@@ -290,4 +301,50 @@ describe('mobile trip and account menus', () => {
     click(t('newTrip')); await tick(); expect(s.sync.newTrip).toHaveBeenCalledOnce()
     byLabel(t('myTrips')).props.onClick(); await tick(); click(t('uploadLocal')); await tick(); expect(s.sync.uploadLocal).toHaveBeenCalledOnce()
   })
+})
+
+
+it('renders the soft banner, then the denied access screen, and permits local use and reopening access', async () => {
+  const s = await setup()
+  s.accessNext(null, {}); await tick()
+  expect(view.find('nav')).toHaveLength(1); expect(view.text()).toContain(t('accessSoon'))
+  s.accessNext({ status: 'pending' }, {}); await tick()
+  expect(view.find('nav')).toHaveLength(1); expect(view.text()).toContain(t('accessPending'))
+  s.access.markDenied({ code: 'permission-denied' }); await tick()
+  expect(view.find('nav')).toHaveLength(0); expect(view.text()).toContain(t('accessPending'))
+  expect(view.text()).not.toContain(t('syncError'))
+  click(t('tryLocal')); await tick()
+  expect(s.sync.useLocal).toHaveBeenLastCalledWith({ preserveInvite: true })
+  expect(view.find('nav')).toHaveLength(1)
+  byLabel(t('accountMenu')).props.onClick(); await tick(); click(t('accessTitle')); await tick()
+  expect(view.find('nav')).toHaveLength(0); expect(view.text()).toContain(t('accessPending'))
+})
+
+it.each([false, true])('shows loading without an access screen while signed in (active trip: %s)', async cloud => {
+  const s = await setup({ cloud, localChoice: false, accessStatus: 'loading' })
+  expect(s.access.cloudUser.value).toBeNull(); expect(s.access.blocked.value).toBe(false)
+  expect(view.text()).toContain(t('cloudLoading'))
+  expect(view.text()).not.toContain(t('accessTitle'))
+  expect(buttons()).toHaveLength(0); expect(view.find('nav')).toHaveLength(0)
+  s.sync.join.value = { state: 'access' }; await tick()
+  expect(view.text()).toContain(t('cloudLoading')); expect(buttons()).toHaveLength(0)
+  s.sync.join.value = null; s.accessNext({ status: 'approved' }, {}); await tick()
+  expect(view.text()).not.toContain(t('cloudLoading'))
+  expect(view.text()).toContain(cloud ? t('tabAdd') : t('cloudHome'))
+})
+
+it('keeps a read error in the retry banner until denied, then shows the full access screen', async () => {
+  const s = await setup()
+  s.accessError({ code: 'permission-denied' }); await tick()
+  expect(view.find('nav')).toHaveLength(1); expect(view.find('aside')).toHaveLength(1)
+  expect(view.text()).toContain(t('accessError'))
+  expect(view.find('section').some(section => section.props['aria-label'] === t('accessTitle'))).toBe(false)
+  s.initialAccessStatus = 'loading'
+  click(t('retrySync')); await tick()
+  expect(s.access.status.value).toBe('loading'); expect(view.text()).toContain(t('cloudLoading'))
+  expect(buttons()).toHaveLength(0)
+  s.accessError({ code: 'unavailable' }); s.access.markDenied({ code: 'permission-denied' }); await tick()
+  expect(view.find('aside')).toHaveLength(0); expect(view.find('nav')).toHaveLength(0)
+  expect(view.text()).toContain(t('accessTitle')); expect(view.text()).toContain(t('accessError'))
+  expect(buttons().map(button => view.text(button))).toEqual([t('retrySync'), t('tryLocal'), t('signOut')])
 })

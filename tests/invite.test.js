@@ -19,6 +19,7 @@ it('expires and removes corrupt pending invites from localStorage', async () => 
   const { capturePendingInvite, pendingJoinKey, pendingJoinMaxAge } = await import('../src/lib/invite')
   let value = null
   const storage = { getItem: () => value, setItem: (key, next) => { value = next }, removeItem: vi.fn(() => { value = null }) }
+  expect(pendingJoinMaxAge).toBe(7 * 24 * 60 * 60 * 1000)
   const token = makeToken(), now = 100000000
   const saved = capturePendingInvite({ storage, location: { hash: `#join=t.${token}` }, now })
   expect(saved).toEqual({ tripId: 't', token, savedAt: now })

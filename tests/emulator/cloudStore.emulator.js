@@ -19,10 +19,11 @@ const addExpense = (data, id, amount = 100) => data.trip.expenses.push({ id, amo
 
 beforeAll(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085').split(':')
-  env = await initializeTestEnvironment({ projectId: 'demo-split-bill-e2e', firestore: { host, port: Number(port), rules: readFileSync('firestore.rules', 'utf8') } })
+  env = await initializeTestEnvironment({ projectId: 'demo-split-bill-e2e', firestore: { host, port: Number(port), rules: readFileSync(process.env.RULES_FILE || 'firestore.rules', 'utf8') } })
   for (const uid of ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gina']) {
+    await env.withSecurityRulesDisabled(context => firestore.setDoc(firestore.doc(context.firestore(), 'access', uid), { status: 'approved' }))
     users[uid] = user(uid)
-    const db = env.authenticatedContext(uid).firestore()
+    const db = env.authenticatedContext(uid, { email:users[uid].email, email_verified:true }).firestore()
     stores[uid] = createCloudStore(async () => ({ db, auth: { currentUser: { uid } }, firestore }))
   }
 })
@@ -244,7 +245,7 @@ describe('invite expiry against real rules', () => {
     expect((await failsWith(stores.erin.joinTrip(id, expired.token, users.erin))).message).toBe('cloud/link-expired')
     await failsWith(stores.erin.loadTrip(id))
     // bypass the client check: the rules alone must reject the write
-    const erinDb = env.authenticatedContext('erin').firestore()
+    const erinDb = env.authenticatedContext('erin', { email:users.erin.email, email_verified:true }).firestore()
     await failsWith(firestore.setDoc(firestore.doc(erinDb, 'trips', id, 'joins', 'erin'), { token: expired.token, joinedAt: new Date() }))
     const fresh = await stores.alice.createInvite(id, 'editor', 'Expiry', users.alice)
     await stores.erin.joinTrip(id, fresh.token, users.erin)

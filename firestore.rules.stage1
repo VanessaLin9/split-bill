@@ -1,0 +1,209 @@
+// Temporary stage 1: access applications work while existing trip access stays available.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'vanessa7591@gmail.com'; }
+    function approved() {
+      return exists(/databases/$(database)/documents/access/$(request.auth.uid))
+        && get(/databases/$(database)/documents/access/$(request.auth.uid)).data.status == 'approved';
+    }
+    function active() { return signedIn(); }
+    function tripDoc(tripId) { return /databases/$(database)/documents/trips/$(tripId); }
+
+    // `t` is a trip document's data map (Phase 2 trips have no `roles`: only the owner is a member).
+    function isOwner(t) { return active() && t.ownerUid == request.auth.uid; }
+    function isMember(t) { return active() && request.auth.uid in t.memberUids; }
+    function roles(t) { return t.get('roles', {}); }
+    function isEditor(t) { return isMember(t) && roles(t).get(request.auth.uid, null) == 'editor'; }
+    function canWrite(t) { return isOwner(t) || isEditor(t); }
+    function inviteRole(r) { return r == 'editor' || r == 'viewer'; }
+    // expiresAt is a Firestore timestamp, or null/absent for "no limit" (older links have no field).
+    function inviteExpiryOk(d) { return !('expiresAt' in d) || d.expiresAt == null || d.expiresAt is timestamp; }
+    function inviteUsable(inv) { return inv.revoked == false && (inv.get('expiresAt', null) == null || inv.expiresAt > request.time); }
+
+    // Existing owner/member state (before the request). Used for read/delete.
+    function readsTrip(tripId) { return isMember(get(tripDoc(tripId)).data); }
+    function writesTrip(tripId) { return canWrite(get(tripDoc(tripId)).data); }
+    function ownsTrip(tripId) { return isOwner(get(tripDoc(tripId)).data); }
+    // State after the current batch, so a new trip and its subdocuments can be created together.
+    function writesTripAfter(tripId) { return canWrite(getAfter(tripDoc(tripId)).data); }
+
+    // --- joining through an invite link -------------------------------------------------
+    // The joiner writes joins/{uid} (carrying the token) and updates the trip in ONE batch.
+    function joinProof(tripId, uid) {
+      return existsAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid))
+        && inviteUsable(get(/databases/$(database)/documents/trips/$(tripId)/invites/$(getAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid)).data.token)).data);
+    }
+    function joinedRole(tripId, uid) {
+      return get(/databases/$(database)/documents/trips/$(tripId)/invites/$(getAfter(/databases/$(database)/documents/trips/$(tripId)/joins/$(uid)).data.token)).data.role;
+    }
+    function isJoin(tripId) {
+      let uid = request.auth.uid;
+      let before = resource.data;
+      let after = request.resource.data;
+      return !(uid in before.memberUids)
+        && after.diff(before).affectedKeys().hasOnly(['memberUids', 'roles'])
+        && after.memberUids.toSet() == before.memberUids.toSet().union([uid].toSet())
+        && after.memberUids.size() == before.memberUids.size() + 1
+        && after.roles.diff(roles(before)).affectedKeys().hasOnly([uid])
+        && after.roles[uid] == joinedRole(tripId, uid)
+        && joinProof(tripId, uid);
+    }
+    function isLeave() {
+      let uid = request.auth.uid;
+      let before = resource.data;
+      let after = request.resource.data;
+      return isMember(before) && !isOwner(before)
+        && after.diff(before).affectedKeys().hasOnly(['memberUids', 'roles'])
+        && after.memberUids.toSet() == before.memberUids.toSet().difference([uid].toSet())
+        && after.get('roles', {}).diff(roles(before)).affectedKeys().hasOnly([uid])
+        && !(uid in after.get('roles', {}));
+    }
+    // Owner edits: ownership is immutable and the owner stays a member. The owner is identified by
+    // ownerUid; `roles` only ever holds other accounts' roles (editor/viewer), so nobody can be made owner.
+    function isOwnerUpdate() {
+      let after = request.resource.data;
+      return isOwner(resource.data)
+        && after.ownerUid == resource.data.ownerUid
+        && after.ownerUid in after.memberUids
+        && !(after.ownerUid in after.get('roles', {}))
+        && after.get('roles', {}).values().hasOnly(['editor', 'viewer']);
+    }
+    // Editors may change trip details, never ownership, members or roles.
+    function isEditorUpdate() {
+      return isEditor(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'baseCurrency', 'currencies', 'fxRates', 'updatedAt', 'schemaVersion', 'createdAt']);
+    }
+
+    // --- claiming a split member as yourself --------------------------------------------
+    // members/{id}.claimedBy = uid plus claims/{uid} = { memberId } (the doc id enforces one claim per
+    // account; the member's claimedBy enforces one account per member). Always written in one batch.
+    function memberDoc(tripId, memberId) { return /databases/$(database)/documents/trips/$(tripId)/members/$(memberId); }
+    function claimDoc(tripId, uid) { return /databases/$(database)/documents/trips/$(tripId)/claims/$(uid); }
+    function claimOf(d) { return d.get('claimedBy', null); }
+    function isClaim(tripId, memberId) {
+      let uid = request.auth.uid;
+      return readsTrip(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && claimOf(resource.data) == null && request.resource.data.claimedBy == uid
+        && existsAfter(claimDoc(tripId, uid)) && getAfter(claimDoc(tripId, uid)).data.memberId == memberId;
+    }
+    function isUnclaim(tripId, memberId) {
+      let uid = request.auth.uid;
+      return readsTrip(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && claimOf(resource.data) == uid && claimOf(request.resource.data) == null
+        && !existsAfter(claimDoc(tripId, uid));
+    }
+    function isOwnerClear(tripId, memberId) {
+      return ownsTrip(tripId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && claimOf(resource.data) != null && claimOf(request.resource.data) == null
+        && !existsAfter(claimDoc(tripId, claimOf(resource.data)));
+    }
+    // Owners/editors rewrite member rows (rename/reorder) but can never change a claim that way.
+    function claimUnchanged() { return claimOf(request.resource.data) == claimOf(resource.data); }
+
+    match /users/{uid} {
+      allow read, write: if active() && request.auth.uid == uid;
+    }
+
+    match /access/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['status', 'displayName', 'email', 'photoURL', 'requestedAt'])
+        && request.resource.data.status == 'pending' && request.resource.data.email == request.auth.token.email
+        && request.resource.data.requestedAt == request.time
+        && request.resource.data.displayName is string && request.resource.data.photoURL is string;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy'])
+        && request.resource.data.status in ['pending', 'approved', 'rejected', 'suspended']
+        && request.resource.data.decidedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /trips/{tripId} {
+      allow create: if active() && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberUids == [request.auth.uid]
+        && request.resource.data.get('roles', {}).size() == 0;
+      allow read: if active() && isMember(resource.data);
+      allow update: if active() && (isOwnerUpdate() || isEditorUpdate() || isLeave() || isJoin(tripId));
+      allow delete: if active() && isOwner(resource.data);
+
+      // Split members and expenses: one document each, so concurrent edits do not clobber each other.
+      match /members/{memberId} {
+        allow read: if readsTrip(tripId);
+        allow delete: if writesTrip(tripId);
+        allow create: if writesTripAfter(tripId) && claimOf(request.resource.data) == null;
+        allow update: if (writesTripAfter(tripId) && claimUnchanged())
+          || isClaim(tripId, memberId) || isUnclaim(tripId, memberId) || isOwnerClear(tripId, memberId);
+      }
+      match /expenses/{expenseId} {
+        allow read: if readsTrip(tripId);
+        allow delete: if writesTrip(tripId);
+        allow create, update: if writesTripAfter(tripId);
+      }
+
+      // Account members' public profile (name/photo), written only by the user themself.
+      match /people/{uid} {
+        allow read: if readsTrip(tripId);
+        allow create, update: if active() && request.auth.uid == uid
+          && request.auth.uid in getAfter(tripDoc(tripId)).data.memberUids
+          && request.resource.data.keys().hasOnly(['displayName', 'photoURL', 'joinedAt']);
+        allow delete: if active() && (request.auth.uid == uid || ownsTrip(tripId));
+      }
+
+      // Invite links: the token is the document id. Active accounts can `get` a token they know.
+      // The owner manages every link. Editors may create editor/viewer links (never owner: only
+      // those two roles exist), list and revoke only the links they created themselves.
+      match /invites/{token} {
+        allow get: if active();
+        allow list: if ownsTrip(tripId)
+          || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid);
+        allow create: if token.size() >= 20 && writesTrip(tripId)
+          && inviteRole(request.resource.data.role) && request.resource.data.revoked == false && inviteExpiryOk(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy', 'expiresAt']);
+        allow update: if (ownsTrip(tripId) && inviteRole(request.resource.data.role) && request.resource.data.revoked is bool
+            && inviteExpiryOk(request.resource.data)
+            && request.resource.data.keys().hasOnly(['role', 'revoked', 'tripName', 'createdAt', 'createdBy', 'expiresAt']))
+          || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked'])
+            && request.resource.data.revoked == true);
+        allow delete: if ownsTrip(tripId);
+      }
+
+      // Which split member each account claimed (doc id = account uid).
+      match /claims/{uid} {
+        allow read: if readsTrip(tripId);
+        allow create: if active() && request.auth.uid == uid && readsTrip(tripId)
+          && request.resource.data.keys().hasOnly(['memberId', 'claimedAt'])
+          && request.resource.data.memberId is string
+          && existsAfter(memberDoc(tripId, request.resource.data.memberId))
+          && claimOf(getAfter(memberDoc(tripId, request.resource.data.memberId)).data) == uid;
+        // Removing a claim doc is only valid together with clearing the member's claimedBy
+        // (or after the member row itself is gone).
+        allow delete: if active() && (request.auth.uid == uid || ownsTrip(tripId))
+          && (!existsAfter(memberDoc(tripId, resource.data.memberId))
+            || claimOf(getAfter(memberDoc(tripId, resource.data.memberId)).data) != uid);
+      }
+
+      // Proof that a joiner presented a valid, unrevoked token (see joinProof()).
+      match /joins/{uid} {
+        allow create: if active() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['token', 'joinedAt'])
+          && request.resource.data.token is string
+          && inviteUsable(get(/databases/$(database)/documents/trips/$(tripId)/invites/$(request.resource.data.token)).data);
+        allow read: if active() && (request.auth.uid == uid || ownsTrip(tripId));
+        allow delete: if active() && (request.auth.uid == uid || ownsTrip(tripId));
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

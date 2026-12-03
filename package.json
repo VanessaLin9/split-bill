@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "deploy": "gh-pages -d dist",
-    "test:rules": "npx -y firebase-tools emulators:exec --only firestore --project demo-split-bill \"node tests/emulator/rules.emulator.mjs && npx vitest run --config vitest.emulator.config.js\""
+    "test:rules": "npx -y firebase-tools emulators:exec --only firestore --project demo-split-bill \"node tests/emulator/rules.emulator.mjs && npx vitest run --config vitest.emulator.config.js\"",
+    "test:rules:stage1": "RULES_FILE=firestore.rules.stage1 npx -y firebase-tools emulators:exec --only firestore --project demo-split-bill \"node tests/emulator/rules.emulator.mjs && npx vitest run --config vitest.emulator.config.js\""
   },
   "dependencies": {
     "firebase": "^13.4.0",

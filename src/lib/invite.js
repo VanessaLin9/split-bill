@@ -14,7 +14,7 @@ export function parseJoinHash(hash) {
 }
 
 export const pendingJoinKey = 'split-bill:pending-join'
-export const pendingJoinMaxAge = 24 * 60 * 60 * 1000
+export const pendingJoinMaxAge = 7 * 24 * 60 * 60 * 1000
 export function clearPendingInvite(storage = globalThis.localStorage) {
   try { storage?.removeItem(pendingJoinKey) } catch { /* storage can be unavailable */ }
 }

@@ -15,6 +15,6 @@ import InAppBrowserNotice from './InAppBrowserNotice.vue'
 defineProps({ join: Object, busy: Boolean, error: String, t: Function })
 defineEmits(['sign-in', 'close', 'retry'])
 const errors = ['expired', 'invalid', 'denied', 'offline']
-const messages = { unconfigured: 'joinUnconfigured', 'logged-out': 'joinLoggedOut',
+const messages = { access: 'joinAfterApproval', unconfigured: 'joinUnconfigured', 'logged-out': 'joinLoggedOut',
   expired: 'joinExpired', invalid: 'joinInvalid', denied: 'joinDenied', offline: 'joinOffline', loading: 'cloudLoading', joining: 'cloudLoading' }
 </script>

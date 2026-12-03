@@ -6,6 +6,7 @@ export function setup() {
   const doc = (...args) => args.filter(a => typeof a === 'string').join('/')
   const snap = value => ({ exists: () => value !== undefined, data: () => value, metadata: {} })
   const f = { Timestamp: { fromMillis: milliseconds => ({ toMillis: () => milliseconds }) }, doc, collection: doc, where: vi.fn((...args) => args), query: (...args) => args,
+    orderBy: (...args) => args, serverTimestamp: () => ({ serverTimestamp: true }),
     arrayUnion: uid => ({ union: uid }), arrayRemove: uid => ({ remove: uid }), deleteField: () => ({ delete: true }),
     getDoc: vi.fn(async path => snap(documents.get(path))),
     getDocs: vi.fn(async request => {
