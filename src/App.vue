@@ -9,7 +9,9 @@
     <AccessAdmin v-if="adminOpen && isAdmin" :rows="accessRows" :loading="adminLoading" :error="adminError" :busy="adminBusy" :t="t" @close="adminOpen = false" @decide="accessAdmin.decide" @retry="accessAdmin.retry" />
     <AccessBanner v-if="user && !accessBlocked && ['none', 'pending', 'error'].includes(accessStatus)" :status="accessStatus" :busy="accessBusy" :error="accessError" :t="t" @apply="access.request" @retry="access.retry" />
     <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
-    <EntryPage v-if="entryPage" :mode="entryPage" :join="join" :access-status="accessStatus" :access-error="accessError" :is-admin="isAdmin" :pending-count="pendingCount" :busy="authBusy || syncBusy || accessBusy" :error="authError || syncError" :banner="banner" :t="t"
+    <ToastHost :toasts="toasts" :t="t" @dismiss="toast.dismiss" />
+    <RemovedTripPage v-if="removedTrip" :removed="removedTrip" :trips="cloudTrips.filter(trip => trip.id !== removedTrip.id)" :local-trip="tripSource.getLocalTrip().trip" :busy="syncBusy" :error="syncError" :t="t" @select="sync.selectTrip" @local="chooseLocal" @new="sync.newTrip" @home="sync.goHome" @sign-out="auth.signOut" />
+    <EntryPage v-else-if="entryPage" :mode="entryPage" :join="join" :access-status="accessStatus" :access-error="accessError" :is-admin="isAdmin" :pending-count="pendingCount" :busy="authBusy || syncBusy || accessBusy" :error="authError || syncError" :banner="banner" :t="t"
       @apply="access.request" @retry-access="access.retry" @admin="adminOpen = true" @sign-in="signIn" @sign-out="auth.signOut" @local="chooseLocal" @retry-join="sync.retryJoin" @new="sync.newTrip" @retry="sync.retry" />
     <template v-else>
     <!-- 桌面版 Header -->
@@ -47,13 +49,13 @@
             </button>
             
             <button
-              :disabled="readOnly" @click="restoreDefaultSettings"
-              class="flex items-center gap-3 border border-white/20 bg-white/5 text-white hover:bg-white/10 backdrop-blur-sm transition-all duration-300 hover:scale-105 hover:shadow-lg hover:shadow-red-500/25 px-4 py-2 rounded-lg"
+              v-if="canClearData" :disabled="syncBusy" @click="requestClearData"
+              class="flex items-center gap-3 border border-red-300/40 bg-red-950/40 text-red-200 hover:bg-red-900/50 px-4 py-2 rounded-lg disabled:opacity-50"
             >
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              <span class="font-medium">{{ t('restoreDefaults') }}</span>
+              <span class="font-medium">{{ t('clearAllData') }}</span>
             </button>
           </div>
         </div>
@@ -69,11 +71,12 @@
       :trips="cloudTrips" :busy="syncBusy || !!syncDialog" :language="language" :t="t"
       @sign-in="entry.showLogin" @sign-out="auth.signOut" @language="toggleLanguage"
       @select="sync.selectTrip" @new="sync.newTrip" @upload="sync.uploadLocal" @rename="renameTrip"
-      @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @restore="restoreDefaultSettings" />
+      @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @restore="requestClearData" />
     <TripSwitcher v-if="isDesktop && cloudUser" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
-    <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
+    <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" :error="syncError" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
+    <ClearDataDialog v-if="clearDataOpen && canClearData" :name="trip.name" :t="t" @cancel="clearDataOpen = false" @confirm="clearData" />
     <EditExpenseDialog v-if="editingExpense && !readOnly" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
     <OfficialRates v-if="isDesktop" :read-only="readOnly" :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="refreshRates(true)" />
 
@@ -141,7 +144,7 @@
 
           <MyAccountPanel v-else-if="activeTab === 'mine' && canViewMine"
             :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
-            :trip="trip" v-model:displayCurrency="displayCurrency" :t="t" @members="showMembers" />
+            :trip="trip" v-model:displayCurrency="displayCurrency" :can-claim-member="canClaimMember" :t="t" @members="showMembers" />
 
           <!-- 結算明細頁 -->
           <SettlementPanel
@@ -201,7 +204,7 @@
 
       <div v-if="canViewMine" class="bg-white/5 rounded-2xl border border-white/10 mt-4">
         <MyAccountPanel :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
-          :trip="trip" v-model:displayCurrency="displayCurrency" :t="t" @members="showMembers" />
+          :trip="trip" v-model:displayCurrency="displayCurrency" :can-claim-member="canClaimMember" :t="t" @members="showMembers" />
       </div>
       <!-- 分頁內容 -->
       <div class="flex-1 overflow-hidden p-4 grid grid-cols-3 gap-2">
@@ -280,10 +283,14 @@ import AccessBanner from './components/AccessBanner.vue'
 import { useAccess } from './composable/useAccess'
 import { useAccessAdmin } from './composable/useAccessAdmin'
 import EntryPage from './components/EntryPage.vue'
+import RemovedTripPage from './components/RemovedTripPage.vue'
+import ToastHost from './components/ToastHost.vue'
+import { useToast } from './composable/useToast'
 import { useEntryMode } from './lib/entryMode'
 import { createLineRedirect } from './lib/inAppBrowser'
 import AuthButton from './components/AuthButton.vue'
 import MobileHeader from './components/MobileHeader.vue'
+import ClearDataDialog from './components/ClearDataDialog.vue'
 import SyncDialog from './components/SyncDialog.vue'
 import TripSwitcher from './components/TripSwitcher.vue'
 import { useAuth } from './composable/useAuth'
@@ -328,11 +335,14 @@ const accessAdmin = useAccessAdmin(auth)
 const { rows: accessRows, loading: adminLoading, error: adminError, busy: adminBusy, pendingCount } = accessAdmin
 const adminOpen = ref(false)
 watch(isAdmin, value => { if (!value) adminOpen.value = false })
-const sync = useCloudSession(auth, tripSource, { access })
-const { role, people, myClaimId, banner, join, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
+const toast = useToast()
+const { toasts } = toast
+const sync = useCloudSession(auth, tripSource, { access, onTripDeleted: name => toast.show('tripDeletedToast', { name }) })
+const { role, people, myClaimId, banner, join, removedTrip, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
 const entry = useEntryMode(auth)
 const authBusy = computed(() => authStatus.value === 'loading' && !entry.timedOut.value)
 const entryPage = computed(() => {
+  if (removedTrip?.value) return 'removed'
   if (entry.mode.value === 'checking') return 'checking'
   if (user.value && entry.mode.value === 'cloud' && accessStatus.value === 'loading') return 'loading'
   if (entry.mode.value !== 'local' && accessBlocked.value) return 'access'
@@ -348,6 +358,9 @@ const redirectLine = createLineRedirect()
 watch([entry.mode, join], () => {
   if (entry.mode.value === 'login') redirectLine()
 }, { flush: 'post' })
+const clearDataOpen = ref(false)
+const canClearData = computed(() => !readOnly.value && (!activeId.value || role.value === 'owner'))
+watch([activeId, () => trip.value.id, () => trip.value.name, () => user.value?.uid, role, readOnly], () => { clearDataOpen.value = false })
 const shareOpen = ref(false), peopleOpen = ref(false), deleteOpen = ref(false), deleting = ref(false)
 watch(activeId, id => {
   shareOpen.value = peopleOpen.value = deleteOpen.value = false
@@ -355,14 +368,12 @@ watch(activeId, id => {
 })
 async function deleteCloudTrip() {
   deleting.value = true
-  try { await sync.deleteActiveTrip(); deleteOpen.value = false } finally { deleting.value = false }
+  try { if (await sync.deleteActiveTrip()) deleteOpen.value = false } finally { deleting.value = false }
 }
 const displayCurrency = ref(trip.value.baseCurrency)
 const ratesLoading = ref(false)
 const rateStatus = ref('')
-const lastCurrencyKey = 'split-bill:last-currency'
-const lastCurrency = () => { const code = localStorage.getItem(lastCurrencyKey); return SUPPORTED_CURRENCIES.includes(code) ? code : trip.value.baseCurrency }
-const saveLastCurrency = code => localStorage.setItem(lastCurrencyKey, code)
+const defaultExpenseCurrency = () => SUPPORTED_CURRENCIES.includes(trip.value.baseCurrency) ? trip.value.baseCurrency : 'TWD'
 const newMember = ref('')
 const memberNames = computed(() => Object.fromEntries(members.value.map(member => [member.id, member.name])))
 const addMember = () => {
@@ -394,13 +405,13 @@ const newExpense = ref({
   amount: '',
   paidBy: '',
   description: '',
-  sharedWith: [], currency: lastCurrency(),
+  sharedWith: [], currency: defaultExpenseCurrency(),
 })
 
 // Member ids and currency choices belong to one trip/account.
 watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () => {
   newMember.value = ''
-  newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: lastCurrency() }
+  newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: defaultExpenseCurrency() }
   displayCurrency.value = trip.value.baseCurrency
   rateStatus.value = ''
   if (user.value && activeId.value) refreshRates(false)
@@ -409,6 +420,8 @@ watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () =>
 const isDesktop = ref(typeof window !== 'undefined' && window.innerWidth >= 1024)
 const activeTab = ref('add')
 const mobilePage = ref(null), viewportHeight = ref(0)
+// Viewers can claim themselves too; match the members panel, independent of edit access.
+const canClaimMember = computed(() => !!(activeId.value && user.value && !myClaimId.value && members.value.some(member => !member.claimedBy)))
 const canViewMine = computed(() => !!(auth.configured && user.value && activeId.value))
 const visibleTabs = computed(() => tabs.filter(tab =>
   (tab.key !== 'mine' || canViewMine.value) && (tab.key !== 'add' || !(canViewMine.value && role.value === 'viewer'))))
@@ -475,8 +488,7 @@ const submitNewExpense = () => {
       getOfficialRate(newExpense.value.currency, trip.value) === null ? t('noRateForExpense') : t('invalidExpense'))
     return
   }
-  saveLastCurrency(newExpense.value.currency)
-  newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: lastCurrency() }
+  newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: defaultExpenseCurrency() }
 }
 
 
@@ -500,19 +512,23 @@ async function refreshRates(force = false) {
   }
 }
 
-// 恢復預設設定
-const restoreDefaultSettings = () => {
-  if (!readOnly.value && confirm(t('confirmRestore'))) {
-    restoreDefaults()
-    newMember.value = ''
-    newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: trip.value.baseCurrency }
-    displayCurrency.value = trip.value.baseCurrency
-    rateStatus.value = ''
-    refreshRates(false)
-    
-    alert(t('restoreSuccess'))
-  }
+// Recheck permission and the typed name when executing, including stale dialog events.
+function requestClearData() {
+  if (canClearData.value && !syncBusy.value) clearDataOpen.value = true
 }
+function clearData(typedName) {
+  const expected = trip.value.name?.trim() || t('clearDataWord')
+  if (!clearDataOpen.value || !canClearData.value || syncBusy.value || typedName?.trim() !== expected) return
+  clearDataOpen.value = false
+  restoreDefaults()
+  newMember.value = ''
+  newExpense.value = { amount: '', paidBy: '', description: '', sharedWith: [], currency: defaultExpenseCurrency() }
+  displayCurrency.value = trip.value.baseCurrency
+  rateStatus.value = ''
+  refreshRates(false)
+  toast.show('clearDataSuccess')
+}
+
 </script>
 
 <style scoped>

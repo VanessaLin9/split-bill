@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createSSRApp, nextTick } from 'vue'
+import { createSSRApp, h, nextTick, ref } from 'vue'
+import { useAccessAdmin } from '../src/composable/useAccessAdmin'
+import { ADMIN_EMAIL } from '../src/config/admin'
 import { renderToString } from 'vue/server-renderer'
 import { mount, withRender } from './helpers/vueRenderer'
 import { translations } from '../src/config/translation'
@@ -107,4 +109,36 @@ it('shows the admin entry and pending badge only to the admin, forwarding the ac
   view.state.isAdmin = true; await tick(); expect(view.text()).toContain(t('cloudUsers') + ' 3')
   const button = view.find('button').find(row => view.text(row).startsWith(t('cloudUsers')))
   await button.props.onClick(); expect(onAdmin).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['pending', 'approved', 'accessApprove'], ['pending', 'rejected', 'accessReject'],
+  ['approved', 'suspended', 'accessSuspend'], ['suspended', 'approved', 'accessRestore'],
+  ['rejected', 'approved', 'accessRestore'],
+])('updates %s → %s on success without another list snapshot and disables pending actions', async (initial, status, action) => {
+  let finish
+  const auth = { user: ref({ uid: 'admin', email: ADMIN_EMAIL, emailVerified: true }) }
+  const store = { subscribeAccessList: next => {
+    next([{ uid: 'u', status: initial, email: 'u@example.com', displayName: 'User' }]); return () => {}
+  }, setAccessStatus: vi.fn(() => new Promise(resolve => { finish = resolve })) }
+  const admin = useAccessAdmin(auth, { store }), Panel = withRender(AccessAdmin, adminSource)
+  try {
+    view = mount({ render: () => h(Panel, { rows: admin.rows.value, busy: admin.busy.value, error: admin.error.value, t, onDecide: admin.decide }) })
+    if (initial !== 'pending') { click(t('accessProcessed')); await tick() }
+    click(t(action)); await tick()
+    if (action === 'accessSuspend') { click(t('confirm')); await tick() }
+    expect(store.setAccessStatus).toHaveBeenCalledWith('u', status, auth.user.value)
+    expect(admin.rows.value[0].status).toBe(initial)
+    expect(view.find('button', view.find('li')[0]).every(button => button.props.disabled)).toBe(true)
+    finish(); await Promise.resolve(); await tick()
+    expect(admin.rows.value[0].status).toBe(status); expect(admin.busy.value).toBe('')
+    if (initial === 'pending') { expect(view.find('li')).toHaveLength(0); click(t('accessProcessed')); await tick() }
+    expect(view.text()).toContain(t(`accessStatus_${status}`))
+  } finally { admin.stop() }
+})
+
+it('keeps an operation error visible inside the confirmation dialog', () => {
+  view = mount(withRender(ConfirmDialog, confirmSource), { open: true, error: 'unavailable', t })
+  expect(view.text()).toContain(t('accessWriteError'))
+  expect(view.find('p').some(paragraph => paragraph.props.role === 'alert')).toBe(true)
 })

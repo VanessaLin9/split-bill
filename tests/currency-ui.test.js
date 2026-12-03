@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createSSRApp } from 'vue'
+import { createSSRApp, nextTick } from 'vue'
+import { mount, withRender, selectTrigger } from './helpers/vueRenderer'
+import addSource from '../src/components/AddExpensePanel.vue?raw'
+import { SUPPORTED_CURRENCIES } from '../src/config/currencies'
 import { renderToString } from 'vue/server-renderer'
 import AddExpensePanel from '../src/components/AddExpensePanel.vue'
 import ExpensesPanel from '../src/components/ExpensesPanel.vue'
@@ -10,7 +13,6 @@ import { resolveUploadCurrency } from '../src/lib/uploadCurrency'
 import { getTotal, getOwedBreakdown, getFinalSettlements } from '../src/lib/settlement'
 import OfficialRates from '../src/components/OfficialRates.vue'
 import { translations } from '../src/config/translation'
-import { SUPPORTED_CURRENCIES } from '../src/config/currencies'
 import { tabs } from '../src/config/tabs'
 import { formatMoney } from '../src/lib/money'
 
@@ -24,6 +26,12 @@ const expense = { id: 'one', amount: 50000, currency: 'KRW', fxRate: 0.02326,
 const expenseProps = { trip, memberNames: { a: 'A', b: 'B' } }
 
 describe('simplified currency UI', () => {
+  it('offers every supported currency through the reusable dropdown', async () => {
+    const view = mount(withRender(AddExpensePanel, addSource), { members: [], amount: '', paidBy: '', description: '', sharedWith: [], currency: 'TWD', trip, t: t('zh') })
+    selectTrigger(view, translations.zh.currency).props.onClick(); await nextTick()
+    expect(view.find('li').filter(option => option.props.role === 'option').map(option => view.text(option).replace('✓', ''))).toEqual(SUPPORTED_CURRENCIES)
+    view.unmount()
+  })
   it.each(['zh', 'en'])('shows only the entered amount as primary, with an approximate TWD line in %s', async language => {
     const html = await render(ExpensesPanel, { ...expenseProps, expenses: [expense], t: t(language) })
     const header = html.split('<button')[0]
@@ -82,7 +90,8 @@ describe('simplified currency UI', () => {
     const props = { members: [], amount: '', paidBy: '', description: '', sharedWith: [],
       currency: 'USD', trip, t: t(language) }
     const html = await render(AddExpensePanel, props)
-    for (const code of SUPPORTED_CURRENCIES) expect(html).toContain(`<option>${code}</option>`)
+    expect(html).toContain('aria-haspopup="listbox"')
+    expect(html).toContain('USD')
     expect(html).toContain(t(language)('noRateForExpense'))
     expect(html).toMatch(/<button[^>]*\sdisabled(?:[=>\s])/)
     const baseHtml = await render(AddExpensePanel, { ...props, currency: 'TWD' })

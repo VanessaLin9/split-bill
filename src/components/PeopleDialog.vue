@@ -6,9 +6,7 @@
         <img v-if="person.photoURL" :src="person.photoURL" alt="" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full" />
         <span class="flex-1 min-w-0 break-words">{{ person.displayName || person.uid }}</span>
         <template v-if="role === 'owner' && person.role !== 'owner'">
-          <select :value="person.role" :disabled="busy" :aria-label="t('changeRole')" class="bg-slate-800 rounded p-2" @change="changeRole(person.uid, $event.target.value)">
-            <option value="editor">{{ t('editor') }}</option><option value="viewer">{{ t('viewer') }}</option>
-          </select>
+          <AppSelect :model-value="person.role" :disabled="busy" :aria-label="t('changeRole')" :options="['editor', 'viewer'].map(value => ({ value, label: t(value) }))" @update:model-value="changeRole(person.uid, $event)" />
           <button :disabled="busy" @click="removing = person">{{ t('removeAccount') }}</button>
         </template>
         <span v-else class="text-xs text-blue-100">{{ t(person.role) }}</span>
@@ -23,6 +21,7 @@
   </div>
 </template>
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { ref, watch } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 const props = defineProps({ open: Boolean, tripId: String, name: String, people: Array, role: String, user: Object, store: Object, t: Function })

@@ -3,7 +3,7 @@
     <div class="flex items-center gap-2 mb-4">
       <div class="p-1.5 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-lg">
         <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="userGroupIconPath" />
         </svg>
       </div>
       <h2 class="text-lg text-white font-semibold">{{ t('memberManagement') }} · {{ members.length }}</h2>
@@ -42,7 +42,7 @@
           </span>
         </div>
         <template v-if="cloudTrip && user">
-          <button v-if="!member.claimedBy && !myClaimId" :disabled="claimBusy" class="text-xs text-blue-200 py-1" @click="$emit('claim', member.id)">{{ t('claimMember') }}</button>
+          <button v-if="!member.claimedBy && !myClaimId" :disabled="claimBusy" type="button" class="min-h-11 rounded-lg bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300" @click="$emit('claim', member.id)">{{ t('claimMember') }}</button>
           <button v-else-if="member.claimedBy === user.uid" :disabled="claimBusy" class="text-xs text-blue-200 py-1" @click="$emit('unclaim', user.uid)">{{ t('unclaimMember') }}</button>
           <button v-else-if="member.claimedBy && role === 'owner'" :disabled="claimBusy" class="text-xs text-amber-200 py-1" @click="clearing = member">{{ t('clearClaim') }}</button>
         </template>
@@ -63,6 +63,7 @@
 
 <script setup>
 import { defineAsyncComponent, ref } from 'vue'
+import { userGroupIconPath } from '../config/icons'
 const ConfirmDialog = defineAsyncComponent(() => import('./ConfirmDialog.vue'))
 const props = defineProps({ readOnly: Boolean, members: Array, newMember: String, t: Function,
   cloudTrip: Boolean, user: Object, role: String, myClaimId: String, claimBusy: Boolean,

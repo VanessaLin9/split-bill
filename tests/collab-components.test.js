@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as Vue from 'vue'
-import { createRenderer, createSSRApp, nextTick, ssrContextKey } from 'vue'
+import { createSSRApp, nextTick } from 'vue'
+import { mount as mountVue, withRender, selectTrigger, selectOption } from './helpers/vueRenderer'
 import { renderToString } from 'vue/server-renderer'
-import { parse, compileScript } from '@vue/compiler-sfc'
-import { compile } from '@vue/compiler-dom'
 import ShareDialog from '../src/components/ShareDialog.vue'
 import shareSource from '../src/components/ShareDialog.vue?raw'
 import JoinDialog from '../src/components/JoinDialog.vue'
@@ -28,35 +26,15 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); await nextTick() }
 const t = key => translations.en[key]
 const render = (component, props) => renderToString(createSSRApp(component, { t, ...props }))
-function withRender(component, source) {
-  const { descriptor } = parse(source), bindings = compileScript(descriptor, { id: 'interaction' }).bindings
-  const { code } = compile(descriptor.template.content, { mode: 'function', prefixIdentifiers: true, bindingMetadata: bindings })
-  return { ...component, render: new Function('Vue', code)(Vue) }
-}
 InAppBrowserNotice.render = withRender(InAppBrowserNotice, noticeSource).render
 const components = [withRender(ShareDialog, shareSource), withRender(JoinDialog, joinSource), withRender(PeopleDialog, peopleSource)]
 function mount(component, props) {
-  const node = type => ({ type, props: {}, children: [], focus() {} })
-  const renderer = createRenderer({
-    createElement: node, createText: text => ({ ...node('#text'), text }), createComment: text => ({ ...node('#comment'), text }),
-    setText: (el, text) => { el.text = text }, setElementText: (el, text) => { el.text = text },
-    patchProp: (el, key, old, value) => { el.props[key] = value },
-    insert: (el, parent, anchor) => { if (el.parent) el.parent.children = el.parent.children.filter(c => c !== el); el.parent = parent; const i = anchor ? parent.children.indexOf(anchor) : -1; if (i < 0) parent.children.push(el); else parent.children.splice(i, 0, el) },
-    remove: el => { if (el?.parent) el.parent.children = el.parent.children.filter(child => child !== el) },
-    parentNode: el => el.parent, nextSibling: el => el.parent?.children[el.parent.children.indexOf(el) + 1] || null,
-  })
-  const root = node('root'), state = Vue.reactive({ ...props })
-  // Compile the nested confirmation template too; Vitest's SFC output defaults to SSR.
-  const confirm = withRender(ConfirmDialog, confirmSource)
-  const hostComponent = { ...component, components: { ConfirmDialog: confirm } }
-  const app = renderer.createApp({ render: () => Vue.h(hostComponent, state) })
-  // script-setup bindings hold imported component objects; attach its render directly for the test host.
-  const oldRender = ConfirmDialog.render
-  ConfirmDialog.render = confirm.render
-  app.provide(ssrContextKey, {}); app.mount(root)
-  const find = (type, el = root) => [...(el.type === type ? [el] : []), ...el.children.flatMap(child => find(type, child))]
-  const click = label => { const button = find('button').find(el => el.text === label); expect(button, label).toBeTruthy(); button.props.onClick() }
-  return { find, click, state, unmount: () => { app.unmount(); ConfirmDialog.render = oldRender } }
+  ConfirmDialog.render = withRender(ConfirmDialog, confirmSource).render
+  const view = mountVue(component, props)
+  return { ...view, click: label => {
+    const button = view.find('button').find(el => view.text(el) === label)
+    expect(button, label).toBeTruthy(); button.props.onClick()
+  } }
 }
 
 describe('collaboration dialogs', () => {
@@ -144,8 +122,10 @@ describe('collaboration dialogs', () => {
     const translate = key => translations.zh[key]
     const view = mount(components[0], { open: true, tripId: 't', user: { uid: 'o' }, role: 'owner', name: 'Trip', store, t: translate })
     await tick()
-    expect(view.find('select')[0].props.value).toBe(7)
-    expect(view.find('option').map(option => option.text)).toEqual(['1天', '7天', '30天', '不限期'])
+    expect(view.text(selectTrigger(view))).toContain('7天')
+    selectTrigger(view).props.onClick(); await tick()
+    expect(view.find('li').filter(option => option.props.role === 'option').map(option => view.text(option).replace('✓', ''))).toEqual(['1天', '7天', '30天', '不限期'])
+    selectTrigger(view).props.onClick(); await tick()
     const paragraphs = view.find('p').map(p => p.text)
     expect(paragraphs).toContain('到期：2099/12/08 14:30')
     expect(paragraphs.filter(p => p === '不限期')).toHaveLength(2)
@@ -153,12 +133,12 @@ describe('collaboration dialogs', () => {
     expect(view.find('button').filter(button => button.text === translate('copyLink'))).toHaveLength(3)
     expect(view.find('button').filter(button => button.text === translate('revokeLink'))).toHaveLength(4)
     expect(view.find('details')).toHaveLength(1)
-    view.find('select')[0].props.onChange({ target: { value: '' } }); await tick()
+    await selectOption(view, translate('inviteExpiry'), '不限期'); await tick()
     view.click(translate('regenerateLink')); await tick()
     expect(store.createInvite).not.toHaveBeenCalled()
     view.click(translate('confirm')); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, ['future', 'legacy', 'unlimited'], null)
-    view.find('select')[0].props.onChange({ target: { value: '30' } }); await tick()
+    await selectOption(view, translate('inviteExpiry'), '30天'); await tick()
     view.click(translate('regenerateLink')); await tick()
     expect(store.createInvite).toHaveBeenCalledTimes(1)
     view.click(translate('confirm')); await tick()
@@ -368,8 +348,8 @@ describe('collaboration dialogs', () => {
     const store = { setRole: vi.fn().mockResolvedValue(), removeMember: vi.fn().mockResolvedValue() }
     const view = mount(components[2], { open: true, tripId: 't', role: 'owner', user: { uid: 'o' },
       people: [{ uid: 'o', displayName: 'Owner', role: 'owner' }, { uid: 'e', displayName: 'Editor', role: 'editor' }], store, t })
-    await tick(); expect(view.find('select')).toHaveLength(1)
-    view.find('select')[0].props.onChange({ target: { value: 'viewer' } }); await tick()
+    await tick(); expect(view.find('button').filter(el => el.props['aria-haspopup'] === 'listbox')).toHaveLength(1)
+    await selectOption(view, t('changeRole'), t('viewer')); await tick()
     expect(store.setRole).toHaveBeenCalledWith('t', 'e', 'viewer')
     view.click(t('removeAccount')); await tick(); expect(store.removeMember).not.toHaveBeenCalled()
     view.click(t('confirm')); await tick(); expect(store.removeMember).toHaveBeenCalledWith('t', 'e')
@@ -395,7 +375,7 @@ describe('split member claims', () => {
     expect(html).toContain('My Account'); expect(html).toContain('my-avatar.png')
     expect(html).toContain('Other Account'); expect(html).toContain('other-avatar.png')
     expect(html).toContain(translate('unclaimMember')); expect(html).toContain(translate('clearClaim'))
-    expect(html).not.toContain(translate('claimMember')); expect(html).not.toContain('undefined')
+    expect(html).not.toContain(`>${translate('claimMember')}</button>`); expect(html).not.toContain('undefined')
   })
   it.each(['editor', 'viewer'])('lets an unclaimed %s claim, and shows unclaim only for self', async role => {
     const props = { members, people, cloudTrip: true, user: { uid: 'new' }, role, readOnly: role === 'viewer' }

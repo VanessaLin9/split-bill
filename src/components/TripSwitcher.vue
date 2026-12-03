@@ -1,10 +1,7 @@
 <template>
   <div class="relative z-10 flex flex-wrap gap-2 items-center px-4 py-2 text-xs text-white border-b border-white/10 bg-slate-900/50">
     <label for="cloud-trip">{{ t('myTrips') }}</label>
-    <select id="cloud-trip" :value="activeId" :disabled="busy" @change="$emit('select', $event.target.value)" class="min-w-0 max-w-40 bg-slate-800 rounded border border-white/20 p-2">
-      <option value="" disabled>{{ t('localOnly') }}</option>
-      <option v-for="trip in trips" :key="trip.id" :value="trip.id">{{ trip.name || t('untitled') }}</option>
-    </select>
+    <AppSelect id="cloud-trip" :model-value="activeId" :disabled="busy" @update:model-value="$emit('select', $event)" :placeholder="t('localOnly')" :options="trips.map(trip => ({ value: trip.id, label: trip.name || t('untitled') }))" class="max-w-40" />
     <button :disabled="busy" @click="$emit('new')" class="rounded border border-white/20 px-2 py-2">{{ t('newTrip') }}</button>
     <input v-if="activeId" :key="activeId" :value="draft" @input="draft = $event.target.value" @focus="editing = true" @blur="finishEditing" :disabled="busy || readOnly || role === 'viewer'" :aria-label="t('tripName')" :placeholder="t('tripName')" class="w-32 bg-transparent border-b border-white/30 px-1 py-2" @change="$emit('rename', draft)" />
     <span v-if="activeId" class="rounded bg-blue-500/20 px-2 py-1">{{ t(role) }}</span>
@@ -18,6 +15,7 @@
   </div>
 </template>
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { nextTick, ref, watch } from 'vue'
 const props = defineProps({ readOnly: Boolean, role: String, trips: Array, activeId: String, name: String, status: String, busy: Boolean, error: String, t: Function })
 defineEmits(['select', 'new', 'rename', 'retry', 'share', 'people', 'delete', 'upload'])

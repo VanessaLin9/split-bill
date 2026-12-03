@@ -11,9 +11,7 @@
 
     <div class="mb-3">
       <label class="text-sm text-white/80 mr-2">{{ t('displayCurrency') }}</label>
-      <select :value="effectiveDisplayCurrency" @change="$emit('update:displayCurrency', $event.target.value)" class="bg-slate-800 border border-white/20 text-white rounded px-2 py-1">
-        <option v-for="code in SUPPORTED_CURRENCIES" :key="code" :disabled="toDisplay(0, code, trip) === null">{{ code }}</option>
-      </select>
+      <AppSelect :aria-label="t('displayCurrency')" :model-value="effectiveDisplayCurrency" @update:model-value="$emit('update:displayCurrency', $event)" :options="SUPPORTED_CURRENCIES.map(code => ({ value: code, label: code, disabled: toDisplay(0, code, trip) === null }))" />
     </div>
     <div v-if="expenses.length === 0" class="text-center py-8 bg-white/5 rounded-xl border border-white/10">
       <div class="text-white/60">{{ t('noExpenses') }}</div>
@@ -92,6 +90,7 @@
 </template>
 
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { computed } from 'vue'
 import { SUPPORTED_CURRENCIES } from '../config/currencies'
 import { formatMoney, roundShares, toDisplay } from '../lib/money'

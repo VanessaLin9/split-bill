@@ -2,15 +2,13 @@
   <section class="p-4 min-w-0">
     <h2 class="text-lg text-white font-semibold mb-4">{{ t('tabMine') }}<span v-if="me" class="text-sm text-white/60"> · {{ me.name }}</span></h2>
     <div v-if="!me" class="text-sm text-white/70 space-y-3">
-      <p>{{ t('mineClaimPrompt') }}</p>
-      <button class="bg-blue-500/20 border border-blue-400/30 rounded px-3 py-2 text-white" @click="$emit('members')">{{ t('claimMember') }}</button>
+      <p>{{ t(canClaimMember ? 'mineClaimPrompt' : 'mineClaimUnavailable') }}</p>
+      <button v-if="canClaimMember" type="button" class="min-h-11 rounded px-3 py-2 text-blue-200 underline hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-300" @click="$emit('members')">{{ t('goToMembersToClaim') }}</button>
     </div>
     <template v-else>
       <label class="block text-sm text-white/80 mb-4">
         {{ t('displayCurrency') }}
-        <select :value="account.display.currency" @change="$emit('update:displayCurrency', $event.target.value)" class="bg-slate-800 border border-white/20 rounded px-2 py-1 ml-2">
-          <option v-for="code in SUPPORTED_CURRENCIES" :key="code" :disabled="toDisplay(0, code, trip) === null">{{ code }}</option>
-        </select>
+        <AppSelect :aria-label="t('displayCurrency')" :model-value="account.display.currency" @update:model-value="$emit('update:displayCurrency', $event)" :options="SUPPORTED_CURRENCIES.map(code => ({ value: code, label: code, disabled: toDisplay(0, code, trip) === null }))" class="ml-2" />
       </label>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-6">
         <div class="bg-white/5 border border-white/10 rounded-xl p-3">
@@ -53,12 +51,13 @@
   </section>
 </template>
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { computed } from 'vue'
 import { SUPPORTED_CURRENCIES } from '../config/currencies'
 import { formatMoney, toDisplay } from '../lib/money'
 import { getMyAccountDisplay } from '../lib/myAccount'
 const props = defineProps({ members: Array, expenses: Array, myClaimId: String, memberNames: Object,
-  trip: Object, displayCurrency: String, t: Function })
+  trip: Object, displayCurrency: String, canClaimMember: Boolean, t: Function })
 defineEmits(['members', 'update:displayCurrency'])
 const me = computed(() => props.members.find(member => member.id === props.myClaimId))
 const account = computed(() => getMyAccountDisplay(props.expenses, props.members, props.myClaimId, props.trip, props.displayCurrency))

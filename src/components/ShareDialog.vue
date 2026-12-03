@@ -9,10 +9,7 @@
       <p class="text-xs leading-relaxed text-white/60 mb-4">{{ t(role === 'editor' ? 'editorInviteScope' : 'ownerInviteScope') }}</p>
       <label class="flex flex-wrap items-center gap-3 text-sm mb-4">
         {{ t('inviteExpiry') }}
-        <select :value="expiresInDays" @change="expiresInDays = $event.target.value === '' ? null : Number($event.target.value)" :aria-label="t('inviteExpiry')" class="min-h-11 bg-slate-800 border border-white/20 rounded-lg px-3" :disabled="busy">
-          <option v-for="days in [1, 7, 30]" :key="days" :value="days">{{ days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) }}</option>
-          <option value="">{{ t('noExpiry') }}</option>
-        </select>
+        <AppSelect v-model="expiresInDays" :aria-label="t('inviteExpiry')" :disabled="busy" :options="[...[1, 7, 30].map(days => ({ value: days, label: days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) })), { value: null, label: t('noExpiry') }]" />
       </label>
       <div v-for="role in ['editor', 'viewer']" :key="role" class="mb-4 border border-l-4 rounded-xl p-3 space-y-3" :class="role === 'editor' ? 'border-blue-300/40 bg-blue-300/5' : 'border-slate-400/40 bg-white/5'">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -48,6 +45,7 @@
   </div>
 </template>
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import { buildInviteLink } from '../lib/invite'

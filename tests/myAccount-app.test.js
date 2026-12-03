@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h, nextTick, ref } from 'vue'
-import { mount, withRender } from './helpers/vueRenderer'
+import { mount, withRender, selectTrigger, selectOption } from './helpers/vueRenderer'
 import entrySource from '../src/components/EntryPage.vue?raw'
 import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
 import invitePageSource from '../src/components/JoinDialog.vue?raw'
+import selectSource from '../src/components/AppSelect.vue?raw'
+import removedSource from '../src/components/RemovedTripPage.vue?raw'
+import toastSource from '../src/components/ToastHost.vue?raw'
 import appSource from '../src/App.vue?raw'
 import panelSource from '../src/components/MyAccountPanel.vue?raw'
 
@@ -32,7 +35,7 @@ let view, source
 afterEach(() => { view?.unmount(); source?.endCloudSession(); view = source = null; vi.unstubAllGlobals() })
 const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); await nextTick() }
 
-async function setup({ configured = true, loggedIn = true, cloud = true, claim = true, width = 390 } = {}) {
+async function setup({ configured = true, loggedIn = true, cloud = true, claim = true, width = 390, allClaimed = false } = {}) {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
   vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: width }))
   vi.resetModules()
@@ -41,6 +44,7 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
   data.trip.fxRates = { USD: { rate: 32, source: 'official' } }
   data.trip.expenses = [{ id: 'expense', amount: 320, amountInBase: 320, currency: 'TWD', paidBy: id,
     sharedWith: data.trip.members.map(member => member.id) }]
+  if (allClaimed) data.trip.members = data.trip.members.map((member, i) => ({ ...member, claimedBy: 'other-' + i }))
   source.setCloudTrip(data, vi.fn())
   source.setReadOnly(true)
   session.auth = { configured, user: ref(loggedIn ? { uid: 'viewer' } : null), status: ref('ready'), error: ref(''), start: vi.fn(), stop: vi.fn() }
@@ -48,7 +52,7 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
     banner: ref(''), join: ref(null), trips: ref([]), status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(), useLocal: vi.fn(() => { session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   const Panel = (await import('../src/components/MyAccountPanel.vue')).default
   Panel.render = withRender(Panel, panelSource).render
-  for (const [name, raw] of [['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource]]) {
+  for (const [name, raw] of [['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource]]) {
     const component = (await import(`../src/components/${name}.vue`)).default
     component.render = withRender(component, raw).render
   }
@@ -70,19 +74,34 @@ describe('conditional account view in App', () => {
     s.click('我的帳務'); await tick()
     expect(view.text()).toContain('我的總付款')
     expect(view.find('article')).toHaveLength(1)
-    expect(view.find('button').filter(button => view.text(button) === '這是我')).toHaveLength(0)
+    expect(view.find('button').filter(button => view.text(button) === '認領')).toHaveLength(0)
   })
   it('keeps the account tab for an unclaimed user and takes the prompt to members', async () => {
     const s = await setup({ claim: false })
     s.click('我的帳務'); await tick()
-    expect(view.text()).toContain('還沒認領分帳成員。認領後可看到你的個人帳務')
-    s.click('這是我'); await tick()
+    expect(view.text()).toContain('還沒認領分帳成員。請到成員頁認領後查看個人帳務。')
+    s.click('前往成員頁認領'); await tick()
     expect(view.text()).toContain('Members stub')
     expect(view.text()).not.toContain('還沒認領分帳成員')
+  })
+  it('omits the claim link when every member is claimed', async () => {
+    const s = await setup({ claim: false, allClaimed: true })
+    s.click('我的帳務'); await tick()
+    expect(view.text()).toContain('目前無法認領分帳成員')
+    expect(view.text()).not.toContain('前往成員頁認領')
+  })
+  it('scrolls the desktop hint to the members panel for an unclaimed viewer', async () => {
+    const scrollIntoView = vi.fn(), getElementById = vi.fn(() => ({ scrollIntoView }))
+    vi.stubGlobal('document', { getElementById })
+    const s = await setup({ claim: false, width: 1280 })
+    s.click('前往成員頁認領'); await tick()
+    expect(getElementById).toHaveBeenCalledWith('desktop-members')
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' })
   })
   it.each([{ configured: false }, { loggedIn: false }, { cloud: false }])('hides the account tab for %o', async options => {
     await setup(options)
     expect(view.text()).not.toContain('我的帳務')
+    expect(view.text()).not.toContain('前往成員頁認領')
     expect(view.find('button').filter(button => button.props.class?.includes('h-14'))).toHaveLength(4)
   })
   it.each(['unclaim', 'trip-switch', 'logout', 'local'])('falls back from mine after %s', async change => {
@@ -102,19 +121,21 @@ describe('conditional account view in App', () => {
   it('shares the display switch across mobile account and settlement tabs', async () => {
     const s = await setup()
     s.click('我的帳務'); await tick()
-    view.find('select')[0].props.onChange({ target: { value: 'USD' } }); await tick()
+    await selectOption(view, '顯示幣別', 'USD'); await tick()
     s.click('結算'); await tick()
     expect(view.find('select')[0].props.value).toBe('USD')
     view.find('select')[0].props.onChange({ target: { value: 'TWD' } }); await tick()
     s.click('我的帳務'); await tick()
-    expect(view.find('select')[0].props.value).toBe('TWD')
+    expect(view.text(selectTrigger(view))).toContain('TWD')
   })
   it('adds a full-width desktop account panel and keeps both currency controls in sync', async () => {
     await setup({ width: 1280 })
     expect(view.text()).toContain('我的總付款'); expect(view.text()).toContain('Members stub')
-    expect(view.find('select')).toHaveLength(2)
+    expect(view.find('select')).toHaveLength(1)
+    expect(selectTrigger(view)).toBeTruthy()
     const settlement = view.find('select').find(select => select.props['data-testid'] === 'settlement-currency')
     settlement.props.onChange({ target: { value: 'USD' } }); await tick()
-    expect(view.find('select').every(select => select.props.value === 'USD')).toBe(true)
+    expect(view.find('select')[0].props.value).toBe('USD')
+    expect(view.text(selectTrigger(view))).toContain('USD')
   })
 })

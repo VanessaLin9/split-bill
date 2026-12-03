@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
-import { mount, withRender } from './helpers/vueRenderer'
+import { mount, withRender, selectTrigger, selectOption } from './helpers/vueRenderer'
 import { formatMoney } from '../src/lib/money'
 import { translations } from '../src/config/translation'
 import accessSource from '../src/components/AccessScreen.vue?raw'
@@ -8,9 +8,15 @@ import bannerSource from '../src/components/AccessBanner.vue?raw'
 import entrySource from '../src/components/EntryPage.vue?raw'
 import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
 import invitePageSource from '../src/components/JoinDialog.vue?raw'
+import selectSource from '../src/components/AppSelect.vue?raw'
+import removedSource from '../src/components/RemovedTripPage.vue?raw'
+import toastSource from '../src/components/ToastHost.vue?raw'
 import appSource from '../src/App.vue?raw'
 import headerSource from '../src/components/MobileHeader.vue?raw'
+import authButtonSource from '../src/components/AuthButton.vue?raw'
+import tripSwitcherSource from '../src/components/TripSwitcher.vue?raw'
 import menuSource from '../src/components/MenuDialog.vue?raw'
+import clearDataSource from '../src/components/ClearDataDialog.vue?raw'
 import addSource from '../src/components/AddExpensePanel.vue?raw'
 import editSource from '../src/components/EditExpenseDialog.vue?raw'
 import expensesSource from '../src/components/ExpensesPanel.vue?raw'
@@ -31,7 +37,7 @@ vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
   ensureUserDoc: () => Promise.resolve(),
 } }))
 vi.mock('../src/composable/useAuth', () => ({ useAuth: () => session.auth }))
-vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: (auth, source, { access }) => { session.access = access; return session.sync } }))
+vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: (auth, source, { access, onTripDeleted }) => { session.access = access; session.onTripDeleted = onTripDeleted; return session.sync } }))
 vi.mock('../src/lib/fx', async original => ({ ...await original(), fetchOfficialRates: vi.fn().mockRejectedValue(new Error('offline')) }))
 let view, source
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); await nextTick() }
@@ -44,27 +50,28 @@ function click(text) {
   expect(button, text).toBeTruthy(); button.props.onClick()
 }
 const byLabel = label => buttons().find(button => button.props['aria-label'] === label)
-const field = label => [...view.find('input'), ...view.find('select')].find(input => input.props['aria-label'] === label)
+const field = label => [...view.find('input'), ...view.find('button')].find(input => input.props['aria-label'] === label)
 
-async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh', localChoice = true, authState = 'ready', accessStatus = 'approved' } = {}) {
+async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh', localChoice = true, authState = 'ready', accessStatus = 'approved', lastCurrency, baseCurrency = 'TWD' } = {}) {
   session.initialAccessStatus = accessStatus
-  const storage = new Map([['language', language]])
+  const storage = new Map([['language', language], ['split-bill:last-currency', lastCurrency]])
   vi.stubGlobal('localStorage', { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) })
   vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: width, visualViewport: Object.assign(new EventTarget(), { height }) }))
   vi.stubGlobal('alert', vi.fn()); vi.stubGlobal('confirm', vi.fn(() => true))
   vi.resetModules()
   source = (await import('../src/composable/useTrip')).useTrip()
   const data = source.getLocalTrip()
+  data.trip.baseCurrency = baseCurrency
   data.trip.name = 'A very long trip name 日本旅行 '.repeat(5)
   source.setCloudTrip(data, vi.fn()); source.setReadOnly(cloud && role === 'viewer')
   session.auth = { configured, user: ref(signedIn ? { uid: 'me', displayName: 'Vanessa', email: 'v@example.com' } : null),
     status: ref(authState), error: ref(''), start: vi.fn(), stop: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }
   session.sync = { activeId: ref(cloud ? data.trip.id : ''), role: ref(role), people: ref([]), myClaimId: ref(''),
-    banner: ref(''), join: ref(null), trips: ref([{ id: data.trip.id, name: data.trip.name }, { id: 'second', name: 'Second' }]),
+    removedTrip: ref(null), banner: ref(''), join: ref(null), trips: ref([{ id: data.trip.id, name: data.trip.name }, { id: 'second', name: 'Second' }]),
     status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
-    selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn(), useLocal: vi.fn(() => { session.sync.join.value = null; session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
+    goHome: vi.fn(() => { session.sync.removedTrip.value = null }), selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn(), useLocal: vi.fn(() => { session.sync.removedTrip.value = null; session.sync.join.value = null; session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   for (const [path, raw] of [
-    ['AccessScreen', accessSource], ['AccessBanner', bannerSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
+    ['AuthButton', authButtonSource], ['TripSwitcher', tripSwitcherSource], ['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['AccessScreen', accessSource], ['AccessBanner', bannerSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['ClearDataDialog', clearDataSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
@@ -109,14 +116,46 @@ describe('mobile shell and navigation', () => {
     expect(button.props.disabled).toBe(false)
     button.props.onClick(); expect(s.auth.signIn).toHaveBeenCalledOnce()
   })
-  it('keeps a signed-in removal on cloud home until the user explicitly selects local', async () => {
+  it('shows a named removal page, offers cloud/local choices and clears it on local choice', async () => {
     const s = await setup()
-    s.sync.activeId.value = ''; s.sync.status.value = 'home'; s.sync.banner.value = 'tripRemoved'; await tick()
-    expect(view.text()).toContain(t('cloudHome')); expect(view.text()).toContain(t('tripRemoved'))
-    expect(view.find('nav')).toHaveLength(0); expect(view.text()).not.toContain('企鵝')
+    s.sync.activeId.value = ''; s.sync.status.value = 'home'
+    s.sync.removedTrip.value = { id: source.trip.value.id, name: 'Tokyo' }; await tick()
+    expect(view.text()).toContain(t('tripRemovedNamed').replace('{name}', 'Tokyo'))
+    expect(view.text()).toContain(t('tripRemovedHelp')); expect(view.text()).toContain('Second')
+    expect(view.find('nav')).toHaveLength(0); expect(field('金額')).toBeUndefined()
+    expect(s.sync.selectTrip).not.toHaveBeenCalled()
+    click('Second'); expect(s.sync.selectTrip).toHaveBeenCalledWith('second')
     click(t('newTrip')); expect(s.sync.newTrip).toHaveBeenCalledOnce()
-    click(t('switchToLocal')); await tick(); expect(view.find('nav')).toHaveLength(1)
-    expect(s.sync.useLocal).toHaveBeenCalledOnce()
+    const local = view.find('button').find(button => view.text(button).startsWith(t('localTrip') + ' ·'))
+    local.props.onClick(); await tick(); expect(view.find('nav')).toHaveLength(1)
+    expect(s.sync.useLocal).toHaveBeenCalledOnce(); expect(s.sync.removedTrip.value).toBeNull()
+  })
+  it('mounts a translated, dismissible deletion toast over the newly selected trip', async () => {
+    vi.useFakeTimers()
+    const s = await setup()
+    s.sync.activeId.value = 'second'; s.onTripDeleted('Tokyo'); await tick()
+    expect(view.text()).toContain('旅程 Tokyo 已刪除'); expect(view.text()).not.toContain(t('tripRemovedTitle'))
+    expect(view.find('nav')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(4000); await tick()
+    expect(view.text()).not.toContain('旅程 Tokyo 已刪除')
+  })
+  it.each(['TWD', 'USD', 'KRW'])('defaults new expenses to trip base %s despite a global last currency', async baseCurrency => {
+    const s = await setup({ cloud: false, baseCurrency, lastCurrency: 'KRW' })
+    expect(view.text(field('幣別'))).toContain(baseCurrency)
+    await selectOption(view, '幣別', 'JPY')
+    s.sync.activeId.value = 'second'; await tick()
+    expect(view.text(field('幣別'))).toContain(baseCurrency)
+    expect(source.trip.value.baseCurrency).toBe(baseCurrency)
+  })
+  it('returns the new-expense form to TWD after submitting a foreign-currency expense', async () => {
+    await setup({ cloud: false, lastCurrency: 'KRW' })
+    source.applyOfficialRates({ rates: { KRW: 0.024 }, fetchedAt: '2026-12-01' }); await tick()
+    await selectOption(view, '幣別', 'KRW')
+    field('金額').props.onInput({ target: { value: '15000' } })
+    await selectOption(view, '付款人', source.members.value[0].name)
+    view.find('input').find(input => input.props.type === 'checkbox').props.onChange(); await tick()
+    view.find('form')[0].props.onSubmit({ preventDefault() {} }); await tick()
+    expect(source.expenses.value[0].currency).toBe('KRW'); expect(view.text(field('幣別'))).toContain('TWD')
   })
 
   it.each([
@@ -146,14 +185,14 @@ describe('mobile shell and navigation', () => {
     expect(navButtons().map(button => view.text(button))).toEqual(['明細', '結算', '成員', '我的帳務'])
     expect(navButtons()[0].props['aria-current']).toBe('page')
     expect(field('金額')).toBeUndefined()
-    click('我的帳務'); await tick(); click('這是我'); await tick()
+    click('我的帳務'); await tick(); click('前往成員頁認領'); await tick()
     expect(view.text()).toContain('成員管理')
-    expect(buttons().some(button => view.text(button) === '這是我')).toBe(true)
+    expect(buttons().some(button => view.text(button) === '認領')).toBe(true)
   })
   it('can save a local expense through log and find its original amount in list', async () => {
     await setup({ configured: false, signedIn: false, cloud: false, width: 375, height: 667 })
     field('金額').props.onInput({ target: { value: '150' } })
-    field('付款人').props.onChange({ target: { value: source.members.value[0].id } })
+    await selectOption(view, '付款人', source.members.value[0].name)
     field('項目說明').props.onInput({ target: { value: 'Lunch' } })
     view.find('input').find(input => input.props.type === 'checkbox').props.onChange()
     await tick()
@@ -178,8 +217,8 @@ describe('mobile shell and navigation', () => {
     expect(dialog).toBeTruthy(); expect(dialog.parent.props.class).toContain('z-40')
     expect(dialog.props.class).toContain('overflow-hidden')
     expect(view.find('div', dialog).some(el => el.props.class?.includes('overflow-y-auto'))).toBe(true)
-    expect(field('幣別').props.value).toBe('KRW'); expect(field('金額').props.value).toBe(15000)
-    field('幣別').props.onChange({ target: { value: 'TWD' } })
+    expect(view.text(field('幣別'))).toContain('KRW'); expect(field('金額').props.value).toBe(15000)
+    await selectOption(view, '幣別', 'TWD')
     field('項目說明').props.onInput({ target: { value: 'Updated dinner' } }); await tick()
     window.visualViewport.height = 350; window.visualViewport.dispatchEvent(new Event('resize')); await tick()
     expect(dialog.parent.props.style.height).toBe('350px')
@@ -231,7 +270,7 @@ describe('mobile shell and navigation', () => {
   it('shows foreign FX failures and refresh in the form, without changing amount entry', async () => {
     const s = await setup()
     source.trip.value.fxRates.USD = { rate: 32, source: 'official' }
-    field('幣別').props.onChange({ target: { value: 'USD' } }); await tick()
+    await selectOption(view, '幣別', 'USD'); await tick()
     expect(view.text()).toContain('1 USD = 32 TWD')
     expect(view.text()).toContain(t('ratesUnavailable'))
     const refresh = buttons().find(button => view.text(button) === t('refreshRates'))
@@ -283,21 +322,27 @@ describe('mobile trip and account menus', () => {
     byLabel(t('myTrips')).props.onClick(); await tick()
     expect(view.text()).toContain('目前旅遊'); expect(view.text()).toContain(source.trip.value.name)
     expect(view.find('input').some(input => input.props.id === 'mobile-trip-name')).toBe(role !== 'viewer')
-    for (const key of ['shareTrip', 'restoreDefaults']) expect(buttons().some(button => view.text(button) === t(key))).toBe(role !== 'viewer')
+    expect(buttons().some(button => view.text(button) === t('shareTrip'))).toBe(role !== 'viewer')
+    expect(buttons().some(button => view.text(button) === t('clearAllData'))).toBe(role === 'owner')
     expect(buttons().some(button => view.text(button) === t('deleteTrip'))).toBe(role === 'owner')
     expect(buttons().some(button => view.text(button) === t('leaveTrip'))).toBe(role !== 'owner')
     for (const key of ['accountMembers', 'newTrip', 'uploadLocal']) expect(view.text()).toContain(t(key))
   })
-  it('offers only local-capable trip settings when unconfigured, retaining restore confirmation', async () => {
+  it('offers only local-capable trip settings when unconfigured, requiring typed confirmation to clear data', async () => {
     await setup({ configured: false, signedIn: false, cloud: false })
     byLabel(t('myTrips')).props.onClick(); await tick()
     for (const key of ['shareTrip', 'accountMembers', 'newTrip', 'uploadLocal', 'deleteTrip']) expect(view.text()).not.toContain(t(key))
-    click(t('restoreDefaults')); await tick(); expect(confirm).toHaveBeenCalledWith(t('confirmRestore'))
+    const before = JSON.stringify(source.data.value)
+    click(t('clearAllData')); await tick()
+    expect(view.text()).toContain(t('confirmClearAllData'))
+    expect(buttons().find(button => button.props.type === 'submit').props.disabled).toBe(true)
+    expect(JSON.stringify(source.data.value)).toBe(before)
+    expect(confirm).not.toHaveBeenCalled()
   })
-  it('hides rename and restore during read-only, and forwards existing create/upload actions', async () => {
+  it('hides rename and clear data during read-only, and forwards existing create/upload actions', async () => {
     const s = await setup(); source.setReadOnly(true); await tick()
     byLabel(t('myTrips')).props.onClick(); await tick()
-    expect(view.text()).not.toContain(t('renameTrip')); expect(view.text()).not.toContain(t('restoreDefaults'))
+    expect(view.text()).not.toContain(t('renameTrip')); expect(view.text()).not.toContain(t('clearAllData'))
     click(t('newTrip')); await tick(); expect(s.sync.newTrip).toHaveBeenCalledOnce()
     byLabel(t('myTrips')).props.onClick(); await tick(); click(t('uploadLocal')); await tick(); expect(s.sync.uploadLocal).toHaveBeenCalledOnce()
   })
@@ -347,4 +392,59 @@ it('keeps a read error in the retry banner until denied, then shows the full acc
   expect(view.find('aside')).toHaveLength(0); expect(view.find('nav')).toHaveLength(0)
   expect(view.text()).toContain(t('accessTitle')); expect(view.text()).toContain(t('accessError'))
   expect(buttons().map(button => view.text(button))).toEqual([t('retrySync'), t('tryLocal'), t('signOut')])
+})
+
+
+describe('clear all data permissions and execution', () => {
+  it.each([390, 1280])('shows clear data only to the cloud owner at width %s', async width => {
+    const s = await setup({ width })
+    if (width < 1024) { byLabel(t('myTrips')).props.onClick(); await tick() }
+    expect(buttons().some(button => view.text(button).trim() === t('clearAllData'))).toBe(true)
+    for (const role of ['editor', 'viewer', 'member']) {
+      s.sync.role.value = role; await tick()
+      expect(view.text()).not.toContain(t('clearAllData'))
+    }
+  })
+
+  it.each([true, false])('clears only after matching and submitting the dialog (cloud: %s)', async cloud => {
+    await setup({ cloud, configured: cloud, signedIn: cloud })
+    source.addMember('Keep until confirmed')
+    const memberId = source.members.value[0].id
+    source.addExpense({ amount: 100, paidBy: memberId, description: 'meal', sharedWith: [memberId], currency: 'TWD' })
+    const before = JSON.stringify(source.data.value)
+    byLabel(t('myTrips')).props.onClick(); await tick(); click(t('clearAllData')); await tick()
+    const submit = () => view.find('form').find(form => form.children.some(child => view.text(child).includes(t('confirmClearAllData'))))
+    // Even programmatic submit must recheck the typed confirmation.
+    submit().props.onSubmit({ preventDefault() {} }); await tick()
+    expect(JSON.stringify(source.data.value)).toBe(before)
+    field(t('clearDataInput')).props.onInput({ target: { value: source.trip.value.name.trim() + '!' } }); await tick()
+    expect(buttons().find(button => button.props.type === 'submit').props.disabled).toBe(true)
+    expect(JSON.stringify(source.data.value)).toBe(before)
+    field(t('clearDataInput')).props.onInput({ target: { value: '  ' + source.trip.value.name.trim() + '  ' } }); await tick()
+    expect(buttons().find(button => button.props.type === 'submit').props.disabled).toBe(false)
+    expect(JSON.stringify(source.data.value)).toBe(before)
+    submit().props.onSubmit({ preventDefault() {} }); await tick()
+    expect(source.members.value.some(member => member.name === 'Keep until confirmed')).toBe(false)
+    expect(source.expenses.value).toEqual([])
+    expect(view.text()).toContain(t('clearDataSuccess'))
+    expect(field(t('clearDataInput'))).toBeUndefined()
+  })
+
+  it.each(['role', 'trip', 'name', 'readOnly', 'account'])('invalidates a pending confirmation after a change of %s', async change => {
+    const s = await setup()
+    source.addMember('Keep')
+    byLabel(t('myTrips')).props.onClick(); await tick(); click(t('clearAllData')); await tick()
+    const name = source.trip.value.name.trim()
+    field(t('clearDataInput')).props.onInput({ target: { value: name } }); await tick()
+    const staleSubmit = view.find('form').find(form => view.text(form).includes(t('confirmClearAllData'))).props.onSubmit
+    if (change === 'role') s.sync.role.value = 'editor'
+    if (change === 'trip') s.sync.activeId.value = 'second'
+    if (change === 'name') source.renameTrip('Renamed')
+    if (change === 'readOnly') source.setReadOnly(true)
+    if (change === 'account') s.auth.user.value = { uid: 'someone-else' }
+    await tick()
+    expect(field(t('clearDataInput'))).toBeUndefined()
+    staleSubmit({ preventDefault() {} }); await tick()
+    expect(source.members.value.some(member => member.name === 'Keep')).toBe(true)
+  })
 })

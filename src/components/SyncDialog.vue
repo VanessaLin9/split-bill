@@ -5,9 +5,7 @@
       <template v-if="currencyStep && !busy">
         <p class="text-sm text-blue-100 mb-4" aria-live="polite">{{ summary }}</p>
         <label for="upload-main-currency" class="block text-sm mb-2">{{ t('mainCurrency') }}</label>
-        <select id="upload-main-currency" :aria-label="t('mainCurrency')" :value="mainCurrency" @change="mainCurrency = $event.target.value" class="w-full min-h-11 rounded-lg border border-white/20 bg-slate-800 px-3 mb-3">
-          <option v-for="code in SUPPORTED_CURRENCIES" :key="code" :value="code" :disabled="getOfficialRate(code, plan.data.trip) === null">{{ t('currency' + code) }} ({{ code }})</option>
-        </select>
+        <AppSelect id="upload-main-currency" :aria-label="t('mainCurrency')" v-model="mainCurrency" :options="SUPPORTED_CURRENCIES.map(code => ({ value: code, label: `${t('currency' + code)} (${code})`, disabled: getOfficialRate(code, plan.data.trip) === null }))" class="w-full mb-3" />
         <p class="text-sm text-blue-100 mb-3">{{ t('uploadCurrencyHelp') }}</p>
         <p v-if="missingRate" role="alert" class="text-sm text-amber-200 mb-3">{{ t('uploadRateRequired') }}</p>
         <p class="text-xs text-white/60 mb-4">{{ t('localPreserved') }}</p>
@@ -27,6 +25,7 @@
   </div>
 </template>
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { SUPPORTED_CURRENCIES } from '../config/currencies'
 import { getOfficialRate } from '../lib/fx'
