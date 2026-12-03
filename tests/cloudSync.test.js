@@ -5,6 +5,7 @@ import { tripToCloud, cloudToTrip } from '../src/lib/cloudTrip'
 import { planLogin, hasLocalContent } from '../src/lib/loginPlan'
 import { uploadDecisionKey } from '../src/lib/uploadDecision'
 import { pendingJoinKey, pendingJoinMaxAge } from '../src/lib/invite'
+import { useAccess } from '../src/composable/useAccess'
 import { useCloudSync } from '../src/composable/useCloudSync'
 const clone = value => JSON.parse(JSON.stringify(value))
 const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
@@ -14,7 +15,7 @@ function memory(initial = {}) {
   return { getItem: key => map.get(key) ?? null, setItem: vi.fn((key, value) => map.set(key, value)), removeItem: key => map.delete(key) }
 }
 let stop
-async function setup({ local = defaultTrip(), remote = [], hash = '', configured = true, pending, signedIn = true, listMetadata = {}, storedStorage } = {}) {
+async function setup({ local = defaultTrip(), remote = [], hash = '', configured = true, pending, signedIn = true, listMetadata = {}, storedStorage, accessStatus, ensureError } = {}) {
   const storage = storedStorage || memory({ [STORAGE_KEY]: JSON.stringify(local), ...(pending ? { [pendingJoinKey]: JSON.stringify({ savedAt: Date.now(), ...pending }) } : {}) })
   vi.stubGlobal('localStorage', storage); vi.stubGlobal('window', new EventTarget())
   vi.resetModules()
@@ -48,15 +49,19 @@ async function setup({ local = defaultTrip(), remote = [], hash = '', configured
     }), leaveTrip: vi.fn().mockResolvedValue(), deleteTrip: vi.fn().mockResolvedValue(),
     loadTrip: vi.fn(async id => clone(snapshots.get(id))),
   }
+  if (ensureError) store.ensureUserDoc.mockRejectedValue(ensureError)
+  let emitAccess
+  store.subscribeAccess = vi.fn((uid, next) => { emitAccess = status => next(status ? { status } : null, {}); queueMicrotask(() => emitAccess(accessStatus === 'none' ? null : accessStatus)); return vi.fn() })
+  const access = accessStatus ? useAccess(auth, { store }) : undefined
   const history = { replaceState: vi.fn() }
-  const sync = useCloudSync(auth, source, { store, storage, location: { hash, pathname: '/split-bill/', search: '' }, history })
-  stop = sync.stop
+  const sync = useCloudSync(auth, source, { store, storage, location: { hash, pathname: '/split-bill/', search: '' }, history, access })
+  stop = () => { sync.stop(); access?.stop() }
   if (signedIn) auth.user.value = { uid: 'o', displayName: 'Owner' }
   await tick()
   const emit = (id, change = {}) => {
     const value = { ...clone(snapshots.get(id)), ...change }; snapshots.set(id, value); subscriptions.get(id)?.cb(value)
   }
-  return { sync, source, auth, store, storage, history, snapshots, subscriptions, emit, stops,
+  return { sync, source, auth, store, storage, history, access, emitAccess: status => emitAccess(status), snapshots, subscriptions, emit, stops,
     emitList: (value, metadata) => emitList(value, metadata), listError: value => listError(value) }
 }
 afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -570,4 +575,61 @@ describe('one-time local upload choice', () => {
     expect(planLogin({ local: defaultTrip(), cloudTrips: [{ id: 'cloud' }] }).type).toBe('use-cloud')
     expect(planLogin({ local, cloudTrips: [{ id: 'cloud' }], invite: true }).type).toBe('use-cloud')
   })
+})
+
+
+describe('cloud approval integration', () => {
+  it.each(['none', 'pending'])('keeps %s in the stage1 cloud until a server denial and then restores local data', async accessStatus => {
+    const remote = defaultTrip(); remote.trip.name = 'Remote'
+    const s = await setup({ remote: [remote], accessStatus })
+    expect(s.sync.activeId.value).toBe(remote.trip.id); expect(s.source.trip.value.name).toBe('Remote')
+    s.listError({ code: 'permission-denied' }); await tick()
+    expect(s.access.denied.value).toBe(true); expect(s.sync.activeId.value).toBe('')
+    expect(s.source.trip.value.name).toBe(''); expect(s.source.readOnly.value).toBe(false)
+    expect(s.sync.error.value).toBe(''); expect(s.sync.dialog.value).toBeNull()
+    s.emitAccess('approved'); await tick()
+    expect(s.access.denied.value).toBe(false); expect(s.sync.activeId.value).toBe(remote.trip.id)
+  })
+  it.each(['rejected', 'suspended'])('unsubscribes on %s and uses the existing local path', async state => {
+    const remote = defaultTrip(); remote.trip.name = 'Remote'
+    const s = await setup({ remote: [remote], accessStatus: 'approved' })
+    const oldStops = [...s.stops]
+    s.emitAccess(state); await tick()
+    expect(s.sync.activeId.value).toBe(''); expect(s.source.trip.value.name).toBe('')
+    for (const off of oldStops) expect(off).toHaveBeenCalled()
+    expect(s.sync.dialog.value).toBeNull()
+  })
+  it('keeps the blocked invitation and auto-continues after approval, even after using locally', async () => {
+    const token = 'a'.repeat(43), s = await setup({ hash: '#join=shared.' + token, signedIn: false, accessStatus: 'none' })
+    s.store.joinTrip.mockRejectedValueOnce({ code: 'permission-denied' })
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.access.denied.value).toBe(true); expect(s.sync.join.value.state).toBe('access')
+    expect(s.storage.getItem(pendingJoinKey)).toBeTruthy(); expect(s.history.replaceState).not.toHaveBeenCalled()
+    s.emitAccess('pending'); await tick(); expect(s.store.joinTrip).toHaveBeenCalledTimes(1)
+    s.sync.useLocal({ preserveInvite: true }); expect(s.storage.getItem(pendingJoinKey)).toBeTruthy()
+    s.emitAccess('approved'); await tick()
+    expect(s.store.joinTrip).toHaveBeenCalledTimes(2)
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.sync.join.value).toBeNull()
+    expect(s.storage.getItem(pendingJoinKey)).toBeNull()
+  })
+})
+
+
+it('offers invite sign-in again after signing out from a blocked account', async () => {
+  const s = await setup({ hash: '#join=shared.' + 'a'.repeat(43), accessStatus: 'pending', signedIn: false })
+  s.store.joinTrip.mockRejectedValue({ code: 'permission-denied' })
+  s.auth.user.value = { uid: 'o' }; await tick()
+  expect(s.sync.join.value.state).toBe('access')
+  s.auth.user.value = null; await tick()
+  expect(s.sync.join.value.state).toBe('logged-out')
+  expect(s.storage.getItem(pendingJoinKey)).toBeTruthy()
+})
+
+
+it('uses ensureUserDoc denial as the access signal and suppresses the generic sync error', async () => {
+  const s = await setup({ accessStatus: 'none', ensureError: { code: 'permission-denied' } })
+  expect(s.store.ensureUserDoc).toHaveBeenCalledWith(s.auth.user.value)
+  expect(s.access.denied.value).toBe(true); expect(s.access.cloudUser.value).toBeNull()
+  expect(s.sync.error.value).toBe(''); expect(s.sync.status.value).toBe('local')
+  expect(s.sync.dialog.value).toBeNull()
 })

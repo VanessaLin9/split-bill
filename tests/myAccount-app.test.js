@@ -8,6 +8,10 @@ import appSource from '../src/App.vue?raw'
 import panelSource from '../src/components/MyAccountPanel.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
+vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
+  subscribeAccess: (uid, next) => { next({ status: 'approved' }, {}); return () => {} },
+  ensureUserDoc: () => Promise.resolve(),
+} }))
 vi.mock('../src/composable/useAuth', () => ({ useAuth: () => session.auth }))
 vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: () => session.sync }))
 vi.mock('../src/lib/fx', async original => ({ ...await original(), fetchOfficialRates: vi.fn().mockRejectedValue(new Error('offline')) }))

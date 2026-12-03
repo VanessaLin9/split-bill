@@ -2,13 +2,19 @@
 // Run from repo root:  npm run test:rules   (no Firebase login or project needed). Not part of `npm test`.
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { readFileSync } from 'node:fs'
-import { doc, setDoc, getDoc, getDocs, collection, writeBatch, updateDoc, deleteDoc, query, where, arrayUnion, arrayRemove, deleteField, Timestamp } from 'firebase/firestore'
+import { doc, setDoc, getDoc, getDocs, collection, writeBatch, updateDoc, deleteDoc, query, where, arrayUnion, arrayRemove, deleteField, Timestamp, serverTimestamp } from 'firebase/firestore'
 import assert from 'node:assert'
-const env = await initializeTestEnvironment({ projectId: 'demo-split-bill', firestore: { host: process.env.FIRESTORE_EMULATOR_HOST?.split(':')[0] || '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8085), rules: readFileSync(new URL('../../firestore.rules', import.meta.url),'utf8') } })
+const env = await initializeTestEnvironment({ projectId: 'demo-split-bill', firestore: { host: process.env.FIRESTORE_EMULATOR_HOST?.split(':')[0] || '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8085), rules: readFileSync(new URL('../../' + (process.env.RULES_FILE || 'firestore.rules'), import.meta.url),'utf8') } })
 let pass = 0
 const t = async (name, fn) => { try { await fn(); pass++; console.log('ok  ', name) } catch (e) { console.log('FAIL', name, e.message.slice(0,300)); process.exitCode = 1 } }
-const db = uid => env.authenticatedContext(uid).firestore()
+const db = uid => env.authenticatedContext(uid, { email:`${uid}@example.com`, email_verified:true }).firestore()
 const [alice, bob, carol, dave, eve, zed, fay, g1, g2, g3, g4, g5, g6] = ['alice','bob','carol','dave','eve','zed','fay','g1','g2','g3','g4','g5','g6'].map(db)
+await env.withSecurityRulesDisabled(async context => {
+  const seed = context.firestore()
+  for (const uid of ['alice','bob','carol','dave','eve','zed','fay','g1','g2','g3','g4','g5','g6']) await setDoc(doc(seed,'access',uid), { status:'approved' })
+})
+const stage1 = process.env.RULES_FILE === 'firestore.rules.stage1'
+const admin = env.authenticatedContext('admin', { email:'vanessa7591@gmail.com', email_verified:true }).firestore()
 const anon = env.unauthenticatedContext().firestore()
 const T = 't1', TOKEN = 'tok_'.padEnd(30,'a'), VTOKEN = 'vtok_'.padEnd(30,'b'), BAD = 'zzz_'.padEnd(30,'z')
 const tripData = uid => ({ ownerUid: uid, memberUids: [uid], name: 'x', schemaVersion: 3 })
@@ -20,6 +26,133 @@ const join = (ctx, uid, token, role, tripId = T) => {
   b.update(doc(ctx,'trips',tripId), { memberUids: arrayUnion(uid), [`roles.${uid}`]: role })
   return b.commit()
 }
+
+// Access policy tests run in BOTH stages; only trip/user gating changes in stage 1.
+const applicant = (uid, claims = {}) => env.authenticatedContext(uid, { email:`${uid}@example.com`, email_verified:true, ...claims }).firestore()
+const application = uid => ({ status:'pending', displayName:uid, email:`${uid}@example.com`, photoURL:'', requestedAt:serverTimestamp() })
+const decision = status => ({ status, decidedAt:serverTimestamp(), decidedBy:'admin' })
+await t('access: verified users can request only their own pending record with authentic profile fields', async () => {
+  const c = applicant('applicant'), ref = doc(c,'access','applicant')
+  await assertSucceeds(getDoc(ref)) // absent own record is readable
+  await assertFails(setDoc(ref, { ...application('applicant'), status:'approved' }))
+  await assertFails(setDoc(ref, { ...application('applicant'), email:'someone@example.com' }))
+  await assertFails(setDoc(ref, { ...application('applicant'), displayName:12 }))
+  await assertFails(setDoc(ref, { ...application('applicant'), photoURL:null }))
+  await assertFails(setDoc(ref, { ...application('applicant'), requestedAt:Timestamp.fromMillis(0) }))
+  await assertFails(setDoc(ref, { ...application('applicant'), decidedBy:'applicant' }))
+  await assertFails(setDoc(doc(c,'access','other'), application('applicant')))
+  const unverified = applicant('unverified', { email_verified:false })
+  await assertFails(setDoc(doc(unverified,'access','unverified'), application('unverified')))
+  await assertFails(setDoc(doc(anon,'access','anonymous'), application('anonymous')))
+  await assertSucceeds(setDoc(ref, application('applicant')))
+  await assertFails(setDoc(ref, application('applicant'))) // no re-apply/overwrite
+  await assertFails(updateDoc(ref, { status:'approved' }))
+  await assertFails(deleteDoc(ref))
+  await assertFails(getDoc(doc(applicant('other'),'access','applicant')))
+  await assertFails(getDocs(collection(c,'access')))
+  await assertFails(getDoc(doc(anon,'access','applicant')))
+})
+await t('access: only verified admin lists and decides; profile immutable, no deletes', async () => {
+  await assertSucceeds(getDocs(collection(admin,'access')))
+  await assertSucceeds(getDoc(doc(admin,'access','applicant')))
+  for (const status of ['approved','rejected','suspended','pending']) await assertSucceeds(updateDoc(doc(admin,'access','applicant'), decision(status)))
+  await assertFails(updateDoc(doc(admin,'access','applicant'), { ...decision('approved'), email:'edited@example.com' }))
+  await assertFails(updateDoc(doc(admin,'access','applicant'), { ...decision('approved'), decidedBy:'fake' }))
+  await assertFails(updateDoc(doc(admin,'access','applicant'), decision('invalid')))
+  await assertFails(deleteDoc(doc(admin,'access','applicant')))
+  for (const claims of [{email:'vanessa7591@gmail.com',email_verified:false}, {email:'other@example.com',email_verified:true}]) {
+    const fake = env.authenticatedContext('fake-admin', claims).firestore()
+    await assertFails(getDocs(collection(fake,'access')))
+    await assertFails(updateDoc(doc(fake,'access','applicant'), { status:'approved', decidedBy:'fake-admin' }))
+    if (!stage1) await assertFails(setDoc(doc(fake,'trips','fake-admin'), tripData('fake-admin')))
+  }
+})
+await t('access: final blocks all unapproved cloud data; stage1 preserves trip access', async () => {
+  const token = 'gate_'.padEnd(30,'g'), target = 'gate-invite-host'
+  await env.withSecurityRulesDisabled(async context => {
+    const seed = context.firestore()
+    await setDoc(doc(seed,'trips',target), tripData('gate-host'))
+    await setDoc(doc(seed,'trips',target,'invites',token), {role:'editor',revoked:false,createdBy:'gate-host'})
+  })
+  for (const status of ['none','pending','rejected','suspended']) {
+    const uid = `gate-${status}`, c = applicant(uid), id = uid, token = 'gate_'.padEnd(30,'g')
+    await env.withSecurityRulesDisabled(async context => {
+      const seed = context.firestore()
+      if (status !== 'none') await setDoc(doc(seed,'access',uid), { ...application(uid), requestedAt:Timestamp.now(), status })
+      await setDoc(doc(seed,'users',uid), { displayName:uid })
+      await setDoc(doc(seed,'trips',id), tripData(uid))
+      for (const name of ['members','expenses','people','invites','claims','joins']) {
+        await setDoc(doc(seed,'trips',id,name,name === 'invites' ? token : uid),
+          name === 'invites' ? { role:'editor', revoked:false, createdBy:uid } : { name:'x', memberId:uid, token })
+      }
+    })
+    const allowed = stage1 ? assertSucceeds : assertFails
+    await allowed(getDoc(doc(c,'trips',id)))
+    await allowed(getDocs(query(collection(c,'trips'), where('memberUids','array-contains',uid))))
+    await allowed(setDoc(doc(c,'trips',id+'-new'), tripData(uid)))
+    await allowed(updateDoc(doc(c,'trips',id), {name:'changed'}))
+    await allowed(getDoc(doc(c,'users',uid)))
+    await allowed(setDoc(doc(c,'users',uid), {displayName:'changed'}))
+    for (const name of ['members','expenses','people','invites','claims','joins']) {
+      const ref = doc(c,'trips',id,name,name === 'invites' ? token : uid)
+      await allowed(getDoc(ref))
+      if (!stage1) {
+        await assertFails(updateDoc(ref, { name:'denied' }))
+        await assertFails(deleteDoc(ref))
+      }
+    }
+    await allowed(setDoc(doc(c,'trips',id,'expenses','new'), {amount:1}))
+    await allowed(join(c, uid, token, 'editor', target))
+    if (!stage1) {
+      await assertFails(deleteDoc(doc(c,'trips',id)))
+      await assertFails(setDoc(doc(c,'trips',id,'members','new'), {name:'new'}))
+      await assertFails(setDoc(doc(c,'trips',id,'people',uid), {displayName:uid,photoURL:'',joinedAt:'n'}))
+      await assertFails(setDoc(doc(c,'trips',id,'invites','new_'.padEnd(30,'n')), {role:'editor',revoked:false,createdBy:uid}))
+      await assertFails(setDoc(doc(c,'trips',id,'claims','new'), {memberId:uid,claimedAt:'n'}))
+      await assertFails(setDoc(doc(c,'trips',id,'joins','new'), {token,joinedAt:'n'}))
+    }
+    // Rejected and suspended users cannot apply again, even in stage 1.
+    if (status !== 'none') await assertFails(setDoc(doc(c,'access',uid), application(uid)))
+  }
+  await assertFails(getDoc(doc(anon,'trips','gate-none')))
+  await assertFails(setDoc(doc(anon,'trips','anonymous'), tripData('anonymous')))
+  await assertFails(getDoc(doc(anon,'users','gate-none')))
+  await assertFails(setDoc(doc(anon,'users','anonymous'), {displayName:'anonymous'}))
+  for (const name of ['members','expenses','people','invites','claims','joins']) {
+    const ref = doc(anon,'trips','gate-none',name,name === 'invites' ? token : 'gate-none')
+    await assertFails(getDoc(ref))
+    await assertFails(setDoc(ref, {name:'anonymous'}))
+  }
+})
+await t('access: admin without access record and approved accounts keep normal trip semantics', async () => {
+  await assertSucceeds(setDoc(doc(admin,'trips','admin-own'), tripData('admin')))
+  await assertSucceeds(setDoc(doc(admin,'trips','admin-own','expenses','e'), {amount:1}))
+  await assertSucceeds(getDoc(doc(admin,'trips','admin-own')))
+  await assertSucceeds(setDoc(doc(admin,'users','admin'), {displayName:'Admin'}))
+  await assertFails(getDoc(doc(admin,'trips','gate-none'))) // no membership bypass
+  const c = applicant('gate-pending')
+  await assertSucceeds(updateDoc(doc(admin,'access','gate-pending'), decision('approved')))
+  await assertSucceeds(getDoc(doc(c,'trips','gate-pending')))
+  await assertSucceeds(updateDoc(doc(c,'trips','gate-pending'), { name:'approved' }))
+  await assertSucceeds(setDoc(doc(c,'trips','gate-pending','expenses','approved'), {amount:1}))
+})
+await t('access: suspension isolates one shared member and restore returns access', async () => {
+  const a = applicant('shared-owner'), b = applicant('shared-editor'), id = 'access-shared'
+  await env.withSecurityRulesDisabled(async context => {
+    const seed = context.firestore()
+    for (const uid of ['shared-owner','shared-editor']) await setDoc(doc(seed,'access',uid), {status:'approved'})
+    await setDoc(doc(seed,'trips',id), { ...tripData('shared-owner'), memberUids:['shared-owner','shared-editor'], roles:{'shared-editor':'editor'} })
+  })
+  await assertSucceeds(getDoc(doc(b,'trips',id)))
+  await assertSucceeds(updateDoc(doc(admin,'access','shared-editor'), decision('suspended')))
+  await (stage1 ? assertSucceeds : assertFails)(getDoc(doc(b,'trips',id)))
+  await (stage1 ? assertSucceeds : assertFails)(setDoc(doc(b,'trips',id,'expenses','suspended'), {amount:1}))
+  await assertSucceeds(getDoc(doc(a,'trips',id)))
+  await assertSucceeds(setDoc(doc(a,'trips',id,'expenses','owner'), {amount:1}))
+  await assertSucceeds(updateDoc(doc(admin,'access','shared-editor'), decision('approved')))
+  await assertSucceeds(getDoc(doc(b,'trips',id)))
+  await assertSucceeds(setDoc(doc(b,'trips',id,'expenses','restored'), {amount:1}))
+})
 
 await t('owner creates trip + people + subdocs in one batch', async () => {
   const b = writeBatch(alice); b.set(doc(alice,'trips',T), tripData('alice'))

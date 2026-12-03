@@ -355,8 +355,8 @@ describe('collaboration dialogs', () => {
     expect(document.body.style.overflow).toBe('auto'); expect(opener.focus).toHaveBeenCalledTimes(2)
   })
   it('explains multi-use invites and member removal in both locales, with matching new keys', () => {
-    expect(translations.zh.inviteNotice).toBe('持有連結的登入者都能加入。大家都加入後可撤銷連結，已加入的成員不受影響；要移出某人請到成員頁移除。')
-    expect(translations.en.inviteNotice).toBe('Anyone signed in with this link can join. After everyone has joined you can revoke the link; people who already joined stay. To remove someone, use the members page.')
+    expect(translations.zh.inviteNotice).toBe('持有連結且已核准雲端使用權的登入者才能加入。大家都加入後可撤銷連結，已加入的成員不受影響；要移出某人請到成員頁移除。')
+    expect(translations.en.inviteNotice).toBe('Signed-in users with approved cloud access can join with this link. After everyone has joined you can revoke the link; people who already joined stay. To remove someone, use the members page.')
     expect(translations.zh.inviteNotice).not.toContain('移除成員後，也請撤銷')
     expect(translations.en.inviteNotice).not.toContain('Revoke it after removing someone')
     for (const key of ['editorRoleHint', 'viewerRoleHint', 'revokeLinkHint', 'revokeLinkConfirm', 'regenerateLinkConfirm', 'copiedInline']) {

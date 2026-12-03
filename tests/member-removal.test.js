@@ -2,6 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createRenderer, h, ref, ssrContextKey } from 'vue'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
+vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
+  subscribeAccess: (uid, next) => { next({ status: 'approved' }, {}); return () => {} },
+  ensureUserDoc: () => Promise.resolve(),
+} }))
 vi.mock('../src/composable/useAuth', () => ({ useAuth: () => session.auth }))
 vi.mock('../src/composable/useCloudSession', () => ({ useCloudSession: () => session.sync }))
 vi.mock('../src/lib/fx', async importOriginal => ({ ...await importOriginal(), fetchOfficialRates: vi.fn().mockRejectedValue(new Error('offline')) }))

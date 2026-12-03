@@ -14,7 +14,7 @@ const selectedKey = uid => `split-bill:cloud-selected:${uid}`
 const editableMember = member => member && Object.fromEntries(Object.entries(member).filter(([key]) => key !== 'claimedBy'))
 
 export function useCloudSync(auth, source, { store = lazyCloudStore, storage = globalThis.localStorage,
-  location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user), pending: capturedPending } = {}) {
+  location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user), pending: capturedPending, access } = {}) {
   const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId } = state
   let user, epoch = 0, selection = 0, stopList, stopTrip, baseline, snapshot, listenerError = false, initialized = false, listFailed = false
   const overlays = new Map()
@@ -218,7 +218,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     const generation = ++joinGeneration, account = user
     dialog.value = null
     if (!auth.configured) { join.value = { ...request, state: 'unconfigured' }; return }
-    if (!account) { join.value = { ...request, state: 'logged-out' }; return }
+    if (!account) { join.value = { ...request, state: auth.user.value ? 'access' : 'logged-out' }; return }
     join.value = { ...request, state: 'joining' }
     try {
       // Always use the server-first idempotent join; list cache is never membership evidence.
@@ -229,6 +229,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       await selectTrip(request.tripId, { invite: request })
     } catch (cause) {
       if (token === epoch && generation === joinGeneration) {
+        if (access?.markDenied(cause)) { join.value = { ...request, state: 'access' }; return }
         cloudHome()
         join.value = { ...request, state: joinError(cause) }
       }
@@ -240,7 +241,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     stopList?.(); local(); user = account; trips.value = []; dialog.value = null; error.value = ''; initialized = false; listFailed = false
     if (!account || !auth.configured) { if (pending) void prepareJoin(token); else if (join.value?.state !== 'invalid') join.value = null; return }
     status.value = 'loading'; source.setReadOnly(true)
-    void store.ensureUserDoc(account).catch(cause => { if (token === epoch) fail(cause) })
+    void store.ensureUserDoc(account).catch(cause => { if (token === epoch && !access?.markDenied(cause)) fail(cause) })
     if (pending) void prepareJoin(token)
     let cachedRows
     const initialize = rows => {
@@ -268,7 +269,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
         return
       }
       initialize(rows)
-    }, cause => { if (token === epoch) { clearTimeout(listTimer); listFailed = true; fail(cause) } })
+    }, cause => { if (token === epoch) { clearTimeout(listTimer); if (!access?.markDenied(cause)) { listFailed = true; fail(cause) } } })
   }
 
   async function leave() {
@@ -297,7 +298,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     try { await store.deleteTrip(id); if (token === epoch && activeId.value === id) fallback('', id) } catch (cause) { if (token === epoch) fail(cause) }
   }
   function retry() { error.value = ''; if (listFailed && user) login(user); else if (activeId.value) void selectTrip(activeId.value) }
-  const unwatch = watch(auth.user, login, { immediate: true, flush: 'sync' })
+  const unwatch = watch(access ? [access.cloudUser, auth.user] : auth.user,
+    value => login(access ? value[0] : value), { immediate: true, flush: 'sync' })
   const online = () => { if (snapshot) { listenerError = false; metaStatus(snapshot.metadata) } }
   const offline = () => { if (activeId.value) status.value = 'offline' }
   globalThis.window?.addEventListener('online', online); globalThis.window?.addEventListener('offline', offline)
@@ -314,6 +316,6 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       if (conflict) dialog.value = { type: 'conflict-prompt', id: conflict.id, canOverwrite: conflict.ownerUid === user.uid }
       else promptUpload(true)
     }, retry, stop,
-    useLocal: () => { closeJoin(); clearTimeout(listTimer); initialized = true; dialog.value = null; banner.value = ''; local() },
+    useLocal: ({ preserveInvite = false } = {}) => { if (!preserveInvite) closeJoin(); clearTimeout(listTimer); initialized = true; dialog.value = null; banner.value = ''; local() },
     confirmJoin: () => prepareJoin(epoch), closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
 }

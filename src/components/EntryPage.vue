@@ -1,7 +1,9 @@
 <template>
   <main class="relative z-10 flex flex-1 min-h-[100svh] items-center justify-center overflow-y-auto px-6 py-12 text-white">
-    <JoinDialog v-if="join && mode !== 'checking'" :join="join" :busy="busy" :error="error" :t="t" @sign-in="$emit('sign-in')" @retry="$emit('retry-join')" @close="$emit('local')" />
+    <AccessScreen v-if="mode === 'access'" :status="accessStatus" :error="accessError" :busy="busy" :invite="!!join" :t="t" @apply="$emit('apply')" @retry="$emit('retry-access')" @local="$emit('local')" @sign-out="$emit('sign-out')" />
+    <JoinDialog v-else-if="join && !['checking', 'loading'].includes(mode)" :join="join" :busy="busy" :error="error" :t="t" @sign-in="$emit('sign-in')" @retry="$emit('retry-join')" @close="$emit('local')" />
     <section v-else class="w-full max-w-md space-y-6">
+      <button v-if="isAdmin" class="min-h-11 rounded-lg border border-white/20 px-3" @click="$emit('admin')">{{ t('cloudUsers') }} <span class="rounded bg-blue-600 px-2">{{ pendingCount }}</span></button>
       <h1 class="text-3xl font-bold">{{ t(mode === 'home' ? 'cloudHome' : 'title') }}</h1>
       <template v-if="mode === 'login'">
         <p class="text-blue-100">{{ t('loginIntro') }}</p>
@@ -23,8 +25,9 @@
   </main>
 </template>
 <script setup>
+import AccessScreen from './AccessScreen.vue'
 import JoinDialog from './JoinDialog.vue'
 import InAppBrowserNotice from './InAppBrowserNotice.vue'
-defineProps({ mode: String, join: Object, busy: Boolean, error: String, banner: String, t: Function })
-defineEmits(['sign-in', 'sign-out', 'local', 'retry-join', 'new', 'retry'])
+defineProps({ isAdmin: Boolean, pendingCount: Number, mode: String, accessStatus: String, accessError: String, join: Object, busy: Boolean, error: String, banner: String, t: Function })
+defineEmits(['sign-in', 'sign-out', 'local', 'retry-join', 'new', 'retry', 'apply', 'retry-access', 'admin'])
 </script>

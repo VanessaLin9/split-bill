@@ -219,7 +219,24 @@ export function createCloudStore(getClient = getFirebase) {
     return f.setDoc(f.doc(db, 'users', user.uid), { displayName: user.displayName || '', email: user.email || '',
       photoURL: user.photoURL || '', lastLoginAt: now() }, { merge: true })
   }
-  return { subscribeTrips, subscribeTrip, getTrip, loadTrip, createTrip, saveChanges, ensurePerson, getInvite, listInvites,
+  async function requestAccess(user) {
+    const { db, firestore: f } = await client()
+    return f.setDoc(f.doc(db, 'access', user.uid), { status: 'pending', displayName: user.displayName || '',
+      email: user.email || '', photoURL: user.photoURL || '', requestedAt: f.serverTimestamp() })
+  }
+  function subscribeAccess(uid, cb, errCb) {
+    return listen((f, db) => f.onSnapshot(f.doc(db, 'access', uid), { includeMetadataChanges: true },
+      snapshot => cb(snapshot.exists() ? snapshot.data() : null, snapshot.metadata), errCb), errCb)
+  }
+  function subscribeAccessList(cb, errCb) {
+    return listen((f, db) => f.onSnapshot(f.query(f.collection(db, 'access'), f.orderBy('requestedAt', 'desc')), { includeMetadataChanges: true },
+      snapshot => cb(snapshot.docs.map(row => ({ ...row.data(), uid: row.id }))), errCb), errCb)
+  }
+  async function setAccessStatus(uid, status, adminUser) {
+    const { db, firestore: f } = await client()
+    return f.updateDoc(f.doc(db, 'access', uid), { status, decidedAt: f.serverTimestamp(), decidedBy: adminUser.uid })
+  }
+  return { requestAccess, subscribeAccess, subscribeAccessList, setAccessStatus, subscribeTrips, subscribeTrip, getTrip, loadTrip, createTrip, saveChanges, ensurePerson, getInvite, listInvites,
     createInvite, revokeInvite, joinTrip, claimMember, unclaimMember,
     leaveTrip: (id, user) => removeMember(id, user.uid), removeMember, setRole, deleteTrip, ensureUserDoc }
 }

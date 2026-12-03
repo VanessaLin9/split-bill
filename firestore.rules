@@ -2,11 +2,17 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function isAdmin() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'vanessa7591@gmail.com'; }
+    function approved() {
+      return exists(/databases/$(database)/documents/access/$(request.auth.uid))
+        && get(/databases/$(database)/documents/access/$(request.auth.uid)).data.status == 'approved';
+    }
+    function active() { return signedIn() && (isAdmin() || approved()); }
     function tripDoc(tripId) { return /databases/$(database)/documents/trips/$(tripId); }
 
     // `t` is a trip document's data map (Phase 2 trips have no `roles`: only the owner is a member).
-    function isOwner(t) { return signedIn() && t.ownerUid == request.auth.uid; }
-    function isMember(t) { return signedIn() && request.auth.uid in t.memberUids; }
+    function isOwner(t) { return active() && t.ownerUid == request.auth.uid; }
+    function isMember(t) { return active() && request.auth.uid in t.memberUids; }
     function roles(t) { return t.get('roles', {}); }
     function isEditor(t) { return isMember(t) && roles(t).get(request.auth.uid, null) == 'editor'; }
     function canWrite(t) { return isOwner(t) || isEditor(t); }
@@ -100,16 +106,31 @@ service cloud.firestore {
     function claimUnchanged() { return claimOf(request.resource.data) == claimOf(resource.data); }
 
     match /users/{uid} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read, write: if active() && request.auth.uid == uid;
+    }
+
+    match /access/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['status', 'displayName', 'email', 'photoURL', 'requestedAt'])
+        && request.resource.data.status == 'pending' && request.resource.data.email == request.auth.token.email
+        && request.resource.data.requestedAt == request.time
+        && request.resource.data.displayName is string && request.resource.data.photoURL is string;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'decidedBy'])
+        && request.resource.data.status in ['pending', 'approved', 'rejected', 'suspended']
+        && request.resource.data.decidedBy == request.auth.uid;
+      allow delete: if false;
     }
 
     match /trips/{tripId} {
-      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+      allow create: if active() && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.memberUids == [request.auth.uid]
         && request.resource.data.get('roles', {}).size() == 0;
-      allow read: if signedIn() && isMember(resource.data);
-      allow update: if signedIn() && (isOwnerUpdate() || isEditorUpdate() || isLeave() || isJoin(tripId));
-      allow delete: if signedIn() && isOwner(resource.data);
+      allow read: if active() && isMember(resource.data);
+      allow update: if active() && (isOwnerUpdate() || isEditorUpdate() || isLeave() || isJoin(tripId));
+      allow delete: if active() && isOwner(resource.data);
 
       // Split members and expenses: one document each, so concurrent edits do not clobber each other.
       match /members/{memberId} {
@@ -128,17 +149,17 @@ service cloud.firestore {
       // Account members' public profile (name/photo), written only by the user themself.
       match /people/{uid} {
         allow read: if readsTrip(tripId);
-        allow create, update: if signedIn() && request.auth.uid == uid
+        allow create, update: if active() && request.auth.uid == uid
           && request.auth.uid in getAfter(tripDoc(tripId)).data.memberUids
           && request.resource.data.keys().hasOnly(['displayName', 'photoURL', 'joinedAt']);
-        allow delete: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId));
+        allow delete: if active() && (request.auth.uid == uid || ownsTrip(tripId));
       }
 
-      // Invite links: the token is the document id. Anyone signed in can `get` a token they know.
+      // Invite links: the token is the document id. Active accounts can `get` a token they know.
       // The owner manages every link. Editors may create editor/viewer links (never owner: only
       // those two roles exist), list and revoke only the links they created themselves.
       match /invites/{token} {
-        allow get: if signedIn();
+        allow get: if active();
         allow list: if ownsTrip(tripId)
           || (writesTrip(tripId) && resource.data.createdBy == request.auth.uid);
         allow create: if token.size() >= 20 && writesTrip(tripId)
@@ -157,26 +178,26 @@ service cloud.firestore {
       // Which split member each account claimed (doc id = account uid).
       match /claims/{uid} {
         allow read: if readsTrip(tripId);
-        allow create: if signedIn() && request.auth.uid == uid && readsTrip(tripId)
+        allow create: if active() && request.auth.uid == uid && readsTrip(tripId)
           && request.resource.data.keys().hasOnly(['memberId', 'claimedAt'])
           && request.resource.data.memberId is string
           && existsAfter(memberDoc(tripId, request.resource.data.memberId))
           && claimOf(getAfter(memberDoc(tripId, request.resource.data.memberId)).data) == uid;
         // Removing a claim doc is only valid together with clearing the member's claimedBy
         // (or after the member row itself is gone).
-        allow delete: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId))
+        allow delete: if active() && (request.auth.uid == uid || ownsTrip(tripId))
           && (!existsAfter(memberDoc(tripId, resource.data.memberId))
             || claimOf(getAfter(memberDoc(tripId, resource.data.memberId)).data) != uid);
       }
 
       // Proof that a joiner presented a valid, unrevoked token (see joinProof()).
       match /joins/{uid} {
-        allow create: if signedIn() && request.auth.uid == uid
+        allow create: if active() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['token', 'joinedAt'])
           && request.resource.data.token is string
           && inviteUsable(get(/databases/$(database)/documents/trips/$(tripId)/invites/$(request.resource.data.token)).data);
-        allow read: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId));
-        allow delete: if signedIn() && (request.auth.uid == uid || ownsTrip(tripId));
+        allow read: if active() && (request.auth.uid == uid || ownsTrip(tripId));
+        allow delete: if active() && (request.auth.uid == uid || ownsTrip(tripId));
       }
     }
 

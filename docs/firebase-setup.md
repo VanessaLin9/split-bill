@@ -31,7 +31,7 @@
 
 1. 到「建構 → Firestore Database」，按「建立資料庫」，使用預設資料庫 `(default)`。
 2. 選擇 **production mode／正式版模式**。選擇適合使用者的區域，例如台灣的 **asia-east1**；資料庫建立後不能直接更改區域。
-3. **Phase 3 follow-up #2 的邀請到期規則再次改變（含先前認領與編輯者邀請規則），即使已發布過 Phase 3，升級時仍必須重新發布本專案根目錄的 `firestore.rules`**，二選一：
+3. **本版新增雲端使用權審核。既有站點必須先依第 8 節發布 `firestore.rules.stage1`，驗證並核准朋友後才發布 `firestore.rules`，不要直接切到最終規則。** 以下是最終規則發布方式（第 2 階段完成後使用），二選一：
    - **Console**：Firestore Database → Rules／規則，完整貼上 `firestore.rules` 內容，按「發布」。
    - **CLI**：在自己的電腦安裝 Firebase CLI，於專案根目錄執行以下指令（首次需瀏覽器登入）：
 
@@ -44,7 +44,7 @@ firebase deploy --only firestore:rules
 
 `firebase use --add` 請選剛建立的專案；也可使用 `firebase deploy --only firestore:rules --project 你的projectId`。本 repo 的 `firebase.json` 僅設定 Firestore，沒有 Hosting 設定；`firestore.indexes.json` 目前為空，旅程列表以 `memberUids` 的 `array-contains` 查詢，使用單一欄位索引。
 
-規則允許登入者存取自己的 `users/{uid}` 及已加入的旅程。`ownerUid` 不可變，擁有者必須留在 `memberUids`，也不放入 `roles`；其他帳號的角色為 editor／viewer。編輯者可寫入旅程內容與分帳資料、建立 editor／viewer 邀請，不能管理帳號成員或刪除旅程。唯讀者可讀取、更新自己的 people 資料、認領／取消自己的認領及離開。未定義路徑一律拒絕。擁有者可列出與管理所有邀請；編輯者只能列出、撤銷及重新產生自己建立的連結，列表使用 `where('createdBy', '==', uid)`。知道 token 的登入者可讀取該邀請。
+最終規則只允許管理者或已核准帳號存取自己的 `users/{uid}` 及已加入的旅程。`ownerUid` 不可變，擁有者必須留在 `memberUids`，也不放入 `roles`；其他帳號的角色為 editor／viewer。編輯者可寫入旅程內容與分帳資料、建立 editor／viewer 邀請，不能管理帳號成員或刪除旅程。唯讀者可讀取、更新自己的 people 資料、認領／取消自己的認領及離開。未定義路徑一律拒絕。擁有者可列出與管理所有邀請；編輯者只能列出、撤銷及重新產生自己建立的連結，列表使用 `where('createdBy', '==', uid)`。知道 token 且已核准雲端使用權的登入者可讀取該邀請（管理者不需申請）。
 
 每筆分帳成員／花費各一份文件，不再寫入順序陣列；成員依數字 `order` 再依 id 排序，花費依 `createdAt` 再依 id 排序。舊 Phase 2 文件仍可載入，使用舊順序陣列作為回退。帳號公開資料放在 `people/{uid}`，只含 displayName、photoURL、joinedAt；分帳成員和登入帳號預設分開，可選擇透過認領連結。
 
@@ -76,7 +76,7 @@ firebase deploy --only firestore:rules
 4. 擁有者或編輯者按「分享旅程」，建立可編輯或唯讀連結；唯讀者沒有分享入口。編輯者只看到自己的連結，擁有者看到所有連結及其他建立者的帳號名稱。每個連結可單獨撤銷；重新產生會撤銷該角色目前可管理的有效連結（編輯者僅自己的；擁有者全部），再建立新連結。`createdBy` 必須是建立者本人 uid，不能建立 owner 連結。撤銷只更新 `{ revoked: true }`；只有擁有者可以刪除邀請文件或撤銷／重新產生其他人的連結。使用第二個 Google 帳號，在另一個瀏覽器或另一個 profile 開啟連結並登入，確認旅程名稱與權限後加入。請確認**邀請連結所在 host** 已列在 Authorized domains：正式站 `vanessalin9.github.io`、開發站 `localhost`（不是只設定 Firebase 的 authDomain）。
 5. 在兩個帳號各新增不同花費，應即時出現在另一邊。帳號成員面板可由擁有者調整 editor／viewer、確認後移除帳號；非擁有者可確認離開。唯讀者會看到唯讀提示，不能新增、刪除、改名或持久寫入匯率，但仍可認領分帳成員。擁有者不能離開，可確認刪除整個雲端旅程。
 6. 旅程列表和目前旅程（主文件、分帳成員、花費、帳號資料）都透過 `onSnapshot` 即時監聽，切換／登出時取消訂閱。收到移除／刪除通知後，顯示提示並切到其他雲端旅程，沒有其他旅程就回到原本本機資料，不自動建立新旅程。
-7. 邀請 hash 格式為 `/split-bill/#join=<tripId>.<token>`，不會隨 HTTP 請求送到主機。待加入資訊暫存於 sessionStorage，Google redirect 返回後仍可確認加入；處理時移除網址 hash。加入中的登入不會跳出本機上傳提示，本機資料保留不動；稍後仍可從旅程列選「將本機上傳為新旅程」。
+7. 邀請 hash 格式為 `/split-bill/#join=<tripId>.<token>`，不會隨 HTTP 請求送到主機。待加入資訊暫存於 localStorage 7 天，Google redirect 返回或核准使用權後會自動接續加入；成功加入時移除網址 hash。加入中的登入不會跳出本機上傳提示，本機資料保留不動；稍後仍可從旅程列選「將本機上傳為新旅程」。
 8. 啟用雲端前仍是本機模式，編輯存入 `split-bill:v3`。「稍後再說」維持本機模式；切換至雲端後在記憶體保留當時本機旅程，登出時還原。
 9. 用開發工具 Network → Offline 編輯已快取的雲端旅程；UI 不等待伺服器確認，Firestore 使用 IndexedDB 多分頁持久快取排隊，狀態顯示離線／同步中，恢復連線後繼續送出。首次開啟未快取的旅程或邀請仍需要連線。`split-bill:cloud:*` 與 `cloud-index` 的 Phase 2 待送鏡像／重試機制已移除，僅保留帳號選中旅程的 `split-bill:cloud-selected:<uid>`；舊鏡像鍵不再讀寫。不要清除網站資料，否則會移除尚未上傳的離線變更。
 10. 每次編輯以最近組合的快照為基準，只寫變動／刪除的列，旅程資訊用欄位更新，編輯者絕不重寫成員權限。一般批次最多 500 個操作；超過時拆批，沒有跨批次原子性，可能短暫顯示部分資料。拒絕的寫入由 Firestore 回滾並顯示錯誤，需依錯誤修正或重新編輯，不會把完整舊快照強制重送。刪除旅程需要連線以完整讀取伺服器子集合，先刪六個子集合（members → claims → expenses → people → joins → invites，每批最多 499），成功後最後刪主文件；中途失敗會保留主文件與剩餘資料，可重試刪除。
@@ -117,6 +117,28 @@ firebase deploy --only firestore:rules
 - **`permission-denied`**：確認已登入、Firebase 設定對應正確專案、規則已發布，且目前帳號仍在旅程 memberUids 中、操作符合 owner／editor／viewer 權限。不要把規則改成公開讀寫來排錯。
 - **看不到登入按鈕**：檢查四個必要變數都有非空值，重新啟動 dev server 或重新建置部署。
 - **持續離線／同步失敗**：檢查網路與狀態中的錯誤代碼，恢復連線後重試。IndexedDB 被限制或無痕模式儲存空間不足時，請使用一般瀏覽模式。離線寫入由 Firestore 管理，不使用 localStorage 待送鏡像；恢復儲存空間後先保留頁面再重試。
-- **安全規則驗證**：執行 `npm run test:rules`，透過 Firebase CLI 啟動 Firestore Emulator，使用 `tests/emulator/rules.emulator.mjs` 驗證實際授權行為；需要 Java 11+，不需 Firebase 登入或建立 Firebase 專案。共 32 個實際授權情境涵蓋擁有者、editor、viewer、邀請加入／撤銷／到期、編輯者自建邀請、認領／取消／擁有者清除、成員退出／移除、帳號個資與刪除順序。子集合 create／update 使用 `getAfter()` 檢查同批次完成後的主文件，因此新旅程／owner people／分帳資料可一起建立；加入必須同批寫入 joins、people 及 memberUids／roles，不能夾帶其他欄位。read／delete 仍檢查目前的主文件。一般 `npm test` 的規則字串檢查僅作為補充，實際授權由 Emulator 測試驗證。同一指令也會執行 `tests/emulator/cloudStore.emulator.js` 的 19 個 e2e 情境：以真實的 `cloudStore` 程式對真實規則驗證建立、邀請、加入、即時、編輯者／唯讀、移除／離開，含 >499 筆分批的刪除流程，以及邀請效期（預設 7 天、各選項、過期連結被拒、舊連結不限期、既有成員不受影響）。
+- **安全規則驗證**：執行 `npm run test:rules`，透過 Firebase CLI 啟動 Firestore Emulator，使用 `tests/emulator/rules.emulator.mjs` 驗證實際授權行為；需要 Java 11+，不需 Firebase 登入或建立 Firebase 專案。實際授權情境涵蓋擁有者、editor、viewer、邀請加入／撤銷／到期、編輯者自建邀請、認領／取消／擁有者清除、成員退出／移除、帳號個資與刪除順序。子集合 create／update 使用 `getAfter()` 檢查同批次完成後的主文件，因此新旅程／owner people／分帳資料可一起建立；加入必須同批寫入 joins、people 及 memberUids／roles，不能夾帶其他欄位。read／delete 仍檢查目前的主文件。一般 `npm test` 的規則字串檢查僅作為補充，實際授權由 Emulator 測試驗證。同一指令也會執行 `tests/emulator/cloudStore.emulator.js` 的 e2e 情境：以真實的 `cloudStore` 程式對真實規則驗證建立、邀請、加入、即時、編輯者／唯讀、移除／離開，含 >499 筆分批的刪除流程，以及邀請效期（預設 7 天、各選項、過期連結被拒、舊連結不限期、既有成員不受影響）。
 
 未來可以將前端搬到 Firebase Hosting，並把新網域加入 authorized domains；目前仍沿用 GitHub Pages，無需現在搬遷。
+
+## 8. 雲端使用權審核與兩階段上線
+
+任何人都可用 Google 登入；本機帳本在未申請、待審、拒絕、停權及連線錯誤時皆可使用。雲端使用權存於獨立的 `access/{uid}`（每帳號一份），不放在 `users/{uid}`。尚無文件代表未申請；申請時只建立 pending，寫入 Google 姓名、電子郵件、照片及伺服器申請時間。之後只有管理者能變更為 pending／approved／rejected／suspended，並記錄最後審核時間與管理者 uid；不寄送通知信。已拒絕或停權不可自行重新申請，須由管理者恢復或重新開放審核。
+
+管理者固定為 **電子郵件已驗證的 `vanessa7591@gmail.com`**。前端的 `src/config/admin.js` 僅控制入口顯示，實際授權由 Firestore Rules 中的 email 與 email_verified 強制檢查。管理者不需 access 文件即可使用雲端，但仍遵守旅程的 owner／editor／viewer 權限。登入後從手機帳號選單或桌面 header 開啟「雲端使用者」，入口顯示待審數量，可用待審／已處理與電子郵件篩選，核准、拒絕、停權（須確認帳號）或恢復。列表隨伺服器快照更新；操作或列表失敗可重試。
+
+### 上線順序（由擁有者手動操作 Console）
+
+1. **先發布 `firestore.rules.stage1`**：在 Firebase Console → Firestore Database → Rules 貼上並發布。這是暫時規則，`active()` 只檢查登入；既有使用者不會失去旅程存取權，申請集合與管理權限已生效。
+2. 合併前端變更並讓既有網站發布流程上線。在 stage1，未申請與待審帳號仍可像以前一樣使用雲端；畫面上方顯示「雲端即將需要核准」及申請按鈕，送出後改顯示等待核准。拒絕／停權帳號在新前端會立即回到本機資料。
+3. 管理者與測試帳號實際驗證申請、核准及即時狀態更新；請朋友先登入申請，管理者先核准朋友。可用另一個瀏覽器 profile 測試，確認本機資料不被覆蓋。
+4. **最後發布 `firestore.rules`**：從同一 Console 貼上最終規則。此時只有管理者與 approved 帳號可使用 trips（含所有子集合）及自己的 users 文件。沒有預先遷移既有使用者；既有未核准帳號於第 2 階段起進入申請／待審流程（尚無文件者先按申請，已送出者維持 pending），不會自動補發 approved，也不會刪除既有旅程。
+5. 再以未申請、pending、approved、rejected、suspended 與管理者帳號驗證。本機版本在每個狀態均可使用。最終規則下，未核准者的 users 寫入或旅程列表收到 permission-denied 時，前端會乾淨回到本機資料並顯示申請／待審全頁；不將這種預期拒絕顯示為一般同步錯誤。
+
+兩份規則除了 stage1 頂部說明註解與 `active()` 函式外完全一致，Vitest 會檢查差異。不要在兩份規則各自手動改動其他權限。回滾時，到 Console 的 **Rules 規則發布紀錄／歷史版本**，選擇先前的 stage1 規則版本並重新發布，即可暫時恢復登入者的旅程存取（已顯示申請畫面者請重新整理或重新登入）；如需回退前端，再使用原本網站版本回退流程。回滾不刪除申請與審核資料；stage1 的伺服器不執行審核封鎖，因此只應短暫使用，拒絕／停權的強制授權仍以最終規則為準。
+
+### 邀請、快取與驗證
+
+- 邀請連結不繞過審核。待加入資訊保存在 localStorage，效期 **7 天**；未核准時保留連結並提示「核准後會自動加入」，選擇先用本機也會保留。核准的伺服器快照到達後自動接續加入，不需再次點連結；邀請本身若已到期或撤銷，仍遵守原本限制。
+- 在線時不以快取的 access 快照當作新核准，會等伺服器確認；離線時允許使用快取結果。約 8 秒未確認則顯示可重試／先用本機的錯誤畫面。登出與切換帳號會清除審核狀態並取消訂閱；開啟中的雲端旅程遭拒絕／停權時會取消訂閱、關閉雲端面板並還原本機帳本。裝置上的既有離線快取仍無法遠端抹除。
+- `npm test` 包含狀態機、畫面、管理操作、邀請接續與兩份規則差異檢查。`npm run test:rules` 使用最終規則執行 Emulator 實際授權測試；`npm run test:rules:stage1` 以 `RULES_FILE=firestore.rules.stage1` 執行同套測試，保留 access 集合檢查並切換未核准帳號的旅程存取預期。兩者都需要 Java；不需登入 Firebase，不會發布規則。測試既有帳號的 approved 文件由測試環境停用規則後種入，與正式資料無關。

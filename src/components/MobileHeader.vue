@@ -18,7 +18,7 @@
     <template v-if="menu === 'trips'">
       <p class="break-words font-semibold mb-2">{{ name || t('untitled') }}</p>
       <p class="text-sm text-blue-200 mb-3">{{ t(local ? 'localOnly' : role) }}</p>
-      <template v-if="configured && user">
+      <template v-if="configured && user && !cloudBlocked">
         <ul class="space-y-1 mb-3">
           <li v-for="item in trips" :key="item.id">
             <button :disabled="busy" :aria-current="item.id === activeId ? 'true' : undefined" class="w-full min-h-11 rounded-lg px-3 py-2 text-left break-words border border-white/20" :class="item.id === activeId ? 'bg-blue-500/30' : ''" @click="act('select', item.id)">
@@ -47,6 +47,8 @@
     </template>
     <div v-else class="space-y-3">
       <div v-if="configured && user" class="break-words"><p>{{ user.displayName }}</p><p class="text-sm text-blue-200">{{ user.email }}</p></div>
+      <button v-if="cloudBlocked" class="menu-action w-full" @click="act('access')">{{ t('accessTitle') }}</button>
+      <button v-if="isAdmin" class="menu-action w-full" @click="act('admin')">{{ t('cloudUsers') }} <span class="rounded bg-blue-600 px-2">{{ pendingCount }}</span></button>
       <button class="menu-action w-full" @click="$emit('language')">{{ t('language') }} · {{ language === 'zh' ? 'English' : '繁體中文' }}</button>
       <button v-if="configured && user" :disabled="authBusy" class="menu-action w-full" @click="act('sign-out')">{{ t('signOut') }}</button>
     </div>
@@ -55,8 +57,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import MenuDialog from './MenuDialog.vue'
-const props = defineProps({ configured: Boolean, user: Object, authBusy: Boolean, name: String, activeId: String, status: String, role: String, readOnly: Boolean, trips: Array, busy: Boolean, language: String, t: Function })
-const emit = defineEmits(['sign-in', 'sign-out', 'language', 'select', 'new', 'upload', 'rename', 'share', 'people', 'delete', 'restore'])
+const props = defineProps({ cloudBlocked: Boolean, isAdmin: Boolean, pendingCount: Number, configured: Boolean, user: Object, authBusy: Boolean, name: String, activeId: String, status: String, role: String, readOnly: Boolean, trips: Array, busy: Boolean, language: String, t: Function })
+const emit = defineEmits(['sign-in', 'sign-out', 'language', 'select', 'new', 'upload', 'rename', 'share', 'people', 'delete', 'restore', 'admin', 'access'])
 const menu = ref(''), draft = ref('')
 const cloud = computed(() => !!(props.configured && props.user && props.activeId))
 const local = computed(() => !cloud.value || props.status === 'local')

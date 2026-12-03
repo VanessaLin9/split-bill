@@ -6,9 +6,11 @@
       <div class="absolute -bottom-20 -left-20 w-40 h-40 bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-full blur-2xl"></div>
     </div>
 
+    <AccessAdmin v-if="adminOpen && isAdmin" :rows="accessRows" :loading="adminLoading" :error="adminError" :busy="adminBusy" :t="t" @close="adminOpen = false" @decide="accessAdmin.decide" @retry="accessAdmin.retry" />
+    <AccessBanner v-if="user && !accessBlocked && ['none', 'pending', 'error'].includes(accessStatus)" :status="accessStatus" :busy="accessBusy" :error="accessError" :t="t" @apply="access.request" @retry="access.retry" />
     <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
-    <EntryPage v-if="entryPage" :mode="entryPage" :join="join" :busy="authBusy || syncBusy" :error="authError || syncError" :banner="banner" :t="t"
-      @sign-in="signIn" @sign-out="auth.signOut" @local="chooseLocal" @retry-join="sync.retryJoin" @new="sync.newTrip" @retry="sync.retry" />
+    <EntryPage v-if="entryPage" :mode="entryPage" :join="join" :access-status="accessStatus" :access-error="accessError" :is-admin="isAdmin" :pending-count="pendingCount" :busy="authBusy || syncBusy || accessBusy" :error="authError || syncError" :banner="banner" :t="t"
+      @apply="access.request" @retry-access="access.retry" @admin="adminOpen = true" @sign-in="signIn" @sign-out="auth.signOut" @local="chooseLocal" @retry-join="sync.retryJoin" @new="sync.newTrip" @retry="sync.retry" />
     <template v-else>
     <!-- 桌面版 Header -->
     <header v-if="isDesktop" class="relative z-10 bg-gradient-to-r from-slate-800/90 via-blue-900/90 to-indigo-900/90 backdrop-blur-xl border-b border-white/10 shadow-2xl">
@@ -33,6 +35,7 @@
           </div>
           
           <div class="flex items-center gap-3">
+            <button v-if="isAdmin" class="min-h-11 rounded-lg border border-white/20 px-4 text-white" @click="adminOpen = true">{{ t('cloudUsers') }} <span class="rounded bg-blue-600 px-2">{{ pendingCount }}</span></button>
             <button
               @click="toggleLanguage"
               class="flex items-center gap-3 border border-white/20 bg-white/5 text-white hover:bg-white/10 backdrop-blur-sm transition-all duration-300 hover:scale-105 hover:shadow-lg hover:shadow-blue-500/25 px-4 py-2 rounded-lg"
@@ -56,17 +59,18 @@
         </div>
       </div>
       <div v-if="auth.configured" class="relative px-4 pb-2">
+        <button v-if="accessBlocked" class="min-h-11 px-3 text-blue-100 underline" @click="entry.openCloud">{{ t('accessTitle') }}</button>
         <AuthButton :configured="auth.configured" :user="user" :busy="authBusy" :error="authError" :t="t" @sign-in="entry.showLogin" @sign-out="auth.signOut" />
       </div>
     </header>
 
-    <MobileHeader v-else :configured="auth.configured" :user="user" :auth-busy="authBusy"
+    <MobileHeader v-else :is-admin="isAdmin" :pending-count="pendingCount" :cloud-blocked="accessBlocked" @admin="adminOpen = true" @access="entry.openCloud" :configured="auth.configured" :user="user" :auth-busy="authBusy"
       :name="trip.name" :active-id="activeId" :status="syncStatus" :role="role" :read-only="readOnly"
       :trips="cloudTrips" :busy="syncBusy || !!syncDialog" :language="language" :t="t"
       @sign-in="entry.showLogin" @sign-out="auth.signOut" @language="toggleLanguage"
       @select="sync.selectTrip" @new="sync.newTrip" @upload="sync.uploadLocal" @rename="renameTrip"
       @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @restore="restoreDefaultSettings" />
-    <TripSwitcher v-if="isDesktop && user" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
+    <TripSwitcher v-if="isDesktop && cloudUser" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
@@ -272,6 +276,9 @@
 
 <script setup>
 import { defineAsyncComponent } from 'vue'
+import AccessBanner from './components/AccessBanner.vue'
+import { useAccess } from './composable/useAccess'
+import { useAccessAdmin } from './composable/useAccessAdmin'
 import EntryPage from './components/EntryPage.vue'
 import { useEntryMode } from './lib/entryMode'
 import { createLineRedirect } from './lib/inAppBrowser'
@@ -297,6 +304,7 @@ import { useTrip } from './composable/useTrip'
 import { getTotal, getOwedBreakdown, getFinalSettlements } from './lib/settlement'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 
+const AccessAdmin = defineAsyncComponent(() => import('./components/AccessAdmin.vue'))
 const ShareDialog = defineAsyncComponent(() => import('./components/ShareDialog.vue'))
 const PeopleDialog = defineAsyncComponent(() => import('./components/PeopleDialog.vue'))
 const ConfirmDialog = defineAsyncComponent(() => import('./components/ConfirmDialog.vue'))
@@ -314,20 +322,28 @@ function saveExpense(id, patch) {
 watch([() => trip.value.id, readOnly], () => { editingId.value = '' })
 const auth = useAuth()
 const { user, status: authStatus, error: authError } = auth
-const sync = useCloudSession(auth, tripSource)
+const access = useAccess(auth)
+const { status: accessStatus, error: accessError, busy: accessBusy, isAdmin, cloudUser, blocked: accessBlocked } = access
+const accessAdmin = useAccessAdmin(auth)
+const { rows: accessRows, loading: adminLoading, error: adminError, busy: adminBusy, pendingCount } = accessAdmin
+const adminOpen = ref(false)
+watch(isAdmin, value => { if (!value) adminOpen.value = false })
+const sync = useCloudSession(auth, tripSource, { access })
 const { role, people, myClaimId, banner, join, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
 const entry = useEntryMode(auth)
 const authBusy = computed(() => authStatus.value === 'loading' && !entry.timedOut.value)
 const entryPage = computed(() => {
   if (entry.mode.value === 'checking') return 'checking'
-  if (join.value || entry.mode.value === 'login') return 'login'
+  if (user.value && entry.mode.value === 'cloud' && accessStatus.value === 'loading') return 'loading'
+  if (entry.mode.value !== 'local' && accessBlocked.value) return 'access'
+  if ((join.value && !(entry.mode.value === 'local' && accessBlocked.value)) || entry.mode.value === 'login') return 'login'
   if (entry.mode.value === 'cloud' && (syncBusy.value || !activeId.value || (sync.tripDoc && !sync.tripDoc.value))) {
     return ['home', 'error'].includes(syncStatus.value) && !syncBusy.value ? 'home' : 'loading'
   }
   return ''
 })
 async function signIn() { entry.timedOut.value = false; await auth.signIn() }
-async function chooseLocal() { await sync.useLocal(); entry.chooseLocal() }
+async function chooseLocal() { await sync.useLocal({ preserveInvite: accessBlocked.value }); entry.chooseLocal() }
 const redirectLine = createLineRedirect()
 watch([entry.mode, join], () => {
   if (entry.mode.value === 'login') redirectLine()
@@ -438,6 +454,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   entry.stop()
+  access.stop(); accessAdmin.stop()
   auth.stop()
   sync.stop()
   window.removeEventListener('resize', checkScreenSize)
