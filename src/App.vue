@@ -6,6 +6,10 @@
       <div class="absolute -bottom-20 -left-20 w-40 h-40 bg-gradient-to-r from-indigo-500/10 to-purple-500/10 rounded-full blur-2xl"></div>
     </div>
 
+    <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
+    <EntryPage v-if="entryPage" :mode="entryPage" :join="join" :busy="authBusy || syncBusy" :error="authError || syncError" :banner="banner" :t="t"
+      @sign-in="signIn" @sign-out="auth.signOut" @local="chooseLocal" @retry-join="sync.retryJoin" @new="sync.newTrip" @retry="sync.retry" />
+    <template v-else>
     <!-- 桌面版 Header -->
     <header v-if="isDesktop" class="relative z-10 bg-gradient-to-r from-slate-800/90 via-blue-900/90 to-indigo-900/90 backdrop-blur-xl border-b border-white/10 shadow-2xl">
       <div class="w-full px-4 sm:px-6 lg:px-8">
@@ -52,23 +56,21 @@
         </div>
       </div>
       <div v-if="auth.configured" class="relative px-4 pb-2">
-        <AuthButton :configured="auth.configured" :user="user" :busy="authStatus === 'loading'" :error="authError" :t="t" @sign-in="auth.signIn" @sign-out="auth.signOut" />
+        <AuthButton :configured="auth.configured" :user="user" :busy="authBusy" :error="authError" :t="t" @sign-in="entry.showLogin" @sign-out="auth.signOut" />
       </div>
     </header>
 
-    <MobileHeader v-else :configured="auth.configured" :user="user" :auth-busy="authStatus === 'loading'"
+    <MobileHeader v-else :configured="auth.configured" :user="user" :auth-busy="authBusy"
       :name="trip.name" :active-id="activeId" :status="syncStatus" :role="role" :read-only="readOnly"
       :trips="cloudTrips" :busy="syncBusy || !!syncDialog" :language="language" :t="t"
-      @sign-in="auth.signIn" @sign-out="auth.signOut" @language="toggleLanguage"
+      @sign-in="entry.showLogin" @sign-out="auth.signOut" @language="toggleLanguage"
       @select="sync.selectTrip" @new="sync.newTrip" @upload="sync.uploadLocal" @rename="renameTrip"
       @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @restore="restoreDefaultSettings" />
     <TripSwitcher v-if="isDesktop && user" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
-    <JoinDialog v-if="join" :join="join" :busy="authStatus === 'loading'" :t="t" @sign-in="auth.signIn" @join="sync.confirmJoin" @close="sync.closeJoin" @retry="sync.retryJoin" />
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
     <EditExpenseDialog v-if="editingExpense && !readOnly" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
-    <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
     <OfficialRates v-if="isDesktop" :read-only="readOnly" :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="refreshRates(true)" />
 
     <!-- Only the middle pane scrolls; nav is a sibling, never an overlay. -->
@@ -76,7 +78,7 @@
       <div v-if="banner || readOnly || authError || abnormalSync" class="px-4 py-2 text-sm text-blue-100 space-y-1" aria-live="polite">
         <p v-if="banner" role="alert">{{ t(banner) }} <button class="min-h-11 px-2 underline" @click="banner = ''">{{ t('close') }}</button></p>
         <p v-if="readOnly">{{ t('readOnly') }}</p>
-        <p v-if="authError" role="alert" class="break-words">{{ t('authError') }} ({{ authError }}) <button class="min-h-11 px-2 underline" @click="auth.signIn">{{ t('signIn') }}</button></p>
+        <p v-if="authError" role="alert" class="break-words">{{ t('authError') }} ({{ authError }}) <button class="min-h-11 px-2 underline" @click="entry.showLogin">{{ t('signIn') }}</button></p>
         <p v-if="abnormalSync" :role="syncStatus === 'error' ? 'alert' : 'status'" class="break-words">
           {{ t(syncStatusKey) }}
           <template v-if="syncError"> · {{ t('syncErrorDetail') }} ({{ syncError }})</template>
@@ -264,15 +266,15 @@
 
       </div>
     </div>
+    </template>
   </div>
 </template>
 
 <script setup>
 import { defineAsyncComponent } from 'vue'
-const ShareDialog = defineAsyncComponent(() => import('./components/ShareDialog.vue'))
-const JoinDialog = defineAsyncComponent(() => import('./components/JoinDialog.vue'))
-const PeopleDialog = defineAsyncComponent(() => import('./components/PeopleDialog.vue'))
-const ConfirmDialog = defineAsyncComponent(() => import('./components/ConfirmDialog.vue'))
+import EntryPage from './components/EntryPage.vue'
+import { useEntryMode } from './lib/entryMode'
+import { createLineRedirect } from './lib/inAppBrowser'
 import AuthButton from './components/AuthButton.vue'
 import MobileHeader from './components/MobileHeader.vue'
 import SyncDialog from './components/SyncDialog.vue'
@@ -295,6 +297,10 @@ import { useTrip } from './composable/useTrip'
 import { getTotal, getOwedBreakdown, getFinalSettlements } from './lib/settlement'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 
+const ShareDialog = defineAsyncComponent(() => import('./components/ShareDialog.vue'))
+const PeopleDialog = defineAsyncComponent(() => import('./components/PeopleDialog.vue'))
+const ConfirmDialog = defineAsyncComponent(() => import('./components/ConfirmDialog.vue'))
+
 // 語言相關（composable）
 const { language, t, toggleLanguage } = useLanguage()
 
@@ -310,8 +316,27 @@ const auth = useAuth()
 const { user, status: authStatus, error: authError } = auth
 const sync = useCloudSession(auth, tripSource)
 const { role, people, myClaimId, banner, join, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
+const entry = useEntryMode(auth)
+const authBusy = computed(() => authStatus.value === 'loading' && !entry.timedOut.value)
+const entryPage = computed(() => {
+  if (entry.mode.value === 'checking') return 'checking'
+  if (join.value || entry.mode.value === 'login') return 'login'
+  if (entry.mode.value === 'cloud' && (syncBusy.value || !activeId.value || (sync.tripDoc && !sync.tripDoc.value))) {
+    return ['home', 'error'].includes(syncStatus.value) && !syncBusy.value ? 'home' : 'loading'
+  }
+  return ''
+})
+async function signIn() { entry.timedOut.value = false; await auth.signIn() }
+async function chooseLocal() { await sync.useLocal(); entry.chooseLocal() }
+const redirectLine = createLineRedirect()
+watch([entry.mode, join], () => {
+  if (entry.mode.value === 'login') redirectLine()
+}, { flush: 'post' })
 const shareOpen = ref(false), peopleOpen = ref(false), deleteOpen = ref(false), deleting = ref(false)
-watch(activeId, () => { shareOpen.value = peopleOpen.value = deleteOpen.value = false })
+watch(activeId, id => {
+  shareOpen.value = peopleOpen.value = deleteOpen.value = false
+  if (id) entry.openCloud()
+})
 async function deleteCloudTrip() {
   deleting.value = true
   try { await sync.deleteActiveTrip(); deleteOpen.value = false } finally { deleting.value = false }
@@ -407,10 +432,12 @@ onMounted(() => {
   updateViewport()
   window.visualViewport?.addEventListener('resize', updateViewport)
   window.addEventListener('resize', checkScreenSize)
-  refreshRates(false)
+  if (!entryPage.value) refreshRates(false)
+  if (entry.mode.value === 'login') redirectLine()
 })
 
 onUnmounted(() => {
+  entry.stop()
   auth.stop()
   sync.stop()
   window.removeEventListener('resize', checkScreenSize)
@@ -436,8 +463,9 @@ const submitNewExpense = () => {
 }
 
 
+watch(entryPage, page => { if (!page) refreshRates(false) })
 async function refreshRates(force = false) {
-  if (ratesLoading.value || readOnly.value) return
+  if (entryPage.value || ratesLoading.value || readOnly.value) return
   ratesLoading.value = true
   rateStatus.value = ''
   // Ignore a response if the user resets the trip while the request is pending.

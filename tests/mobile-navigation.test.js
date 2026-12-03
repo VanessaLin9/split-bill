@@ -3,6 +3,9 @@ import { nextTick, ref } from 'vue'
 import { mount, withRender } from './helpers/vueRenderer'
 import { formatMoney } from '../src/lib/money'
 import { translations } from '../src/config/translation'
+import entrySource from '../src/components/EntryPage.vue?raw'
+import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
+import invitePageSource from '../src/components/JoinDialog.vue?raw'
 import appSource from '../src/App.vue?raw'
 import headerSource from '../src/components/MobileHeader.vue?raw'
 import menuSource from '../src/components/MenuDialog.vue?raw'
@@ -23,7 +26,7 @@ vi.mock('../src/lib/fx', async original => ({ ...await original(), fetchOfficial
 let view, source
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); await nextTick() }
 const t = key => translations.zh[key]
-afterEach(() => { view?.unmount(); source?.endCloudSession(); view = source = null; vi.unstubAllGlobals() })
+afterEach(() => { view?.unmount(); source?.endCloudSession(); view = source = null; vi.unstubAllGlobals(); vi.useRealTimers() })
 const buttons = () => view.find('button')
 const navButtons = () => view.find('button', view.find('nav')[0])
 function click(text) {
@@ -33,7 +36,7 @@ function click(text) {
 const byLabel = label => buttons().find(button => button.props['aria-label'] === label)
 const field = label => [...view.find('input'), ...view.find('select')].find(input => input.props['aria-label'] === label)
 
-async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh' } = {}) {
+async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh', localChoice = true, authState = 'ready' } = {}) {
   const storage = new Map([['language', language]])
   vi.stubGlobal('localStorage', { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) })
   vi.stubGlobal('window', Object.assign(new EventTarget(), { innerWidth: width, visualViewport: Object.assign(new EventTarget(), { height }) }))
@@ -44,13 +47,13 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
   data.trip.name = 'A very long trip name 日本旅行 '.repeat(5)
   source.setCloudTrip(data, vi.fn()); source.setReadOnly(cloud && role === 'viewer')
   session.auth = { configured, user: ref(signedIn ? { uid: 'me', displayName: 'Vanessa', email: 'v@example.com' } : null),
-    status: ref('ready'), error: ref(''), start: vi.fn(), stop: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }
+    status: ref(authState), error: ref(''), start: vi.fn(), stop: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }
   session.sync = { activeId: ref(cloud ? data.trip.id : ''), role: ref(role), people: ref([]), myClaimId: ref(''),
     banner: ref(''), join: ref(null), trips: ref([{ id: data.trip.id, name: data.trip.name }, { id: 'second', name: 'Second' }]),
-    status: ref(cloud ? 'synced' : 'local'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
-    selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn() }
+    status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
+    selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn(), useLocal: vi.fn(() => { session.sync.join.value = null; session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   for (const [path, raw] of [
-    ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
+    ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
@@ -58,10 +61,53 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
   }
   const App = (await import('../src/App.vue')).default
   view = mount(withRender(App, appSource)); await tick()
+  if (configured && !cloud && localChoice) { click(t(signedIn ? 'switchToLocal' : 'tryLocal')); await tick() }
   return session
 }
 
 describe('mobile shell and navigation', () => {
+  it('does not flash local content during auth checking and returns from local to the login page', async () => {
+    const s = await setup({ signedIn: false, cloud: false, localChoice: false, authState: 'loading' })
+    expect(view.text()).toContain(t('checkingAuth')); expect(view.find('nav')).toHaveLength(0)
+    expect(view.text()).not.toContain('企鵝'); expect(view.text()).not.toContain(t('localTrip'))
+    s.auth.status.value = 'ready'; await tick()
+    expect(view.text()).toContain(t('googleSignIn')); expect(view.find('nav')).toHaveLength(0)
+    click(t('tryLocal')); await tick(); expect(view.find('nav')).toHaveLength(1)
+    click(t('signIn')); await tick(); expect(view.text()).toContain(t('googleSignIn'))
+    expect(view.find('nav')).toHaveLength(0); expect(s.auth.signIn).not.toHaveBeenCalled()
+  })
+  it('waits for a cloud snapshot when switching back from an explicit local session', async () => {
+    const s = await setup({ cloud: false })
+    expect(view.find('nav')).toHaveLength(1)
+    s.sync.activeId.value = 'second'; s.sync.busy.value = true; await tick()
+    expect(view.find('nav')).toHaveLength(0); expect(view.text()).toContain(t('cloudLoading'))
+    expect(field('金額')).toBeUndefined()
+    s.sync.busy.value = false; s.sync.status.value = 'synced'; await tick()
+    expect(view.find('nav')).toHaveLength(1)
+  })
+  it('enables sign-in after the eight-second auth timeout', async () => {
+    vi.useFakeTimers()
+    const s = await setup({ signedIn: false, cloud: false, localChoice: false, authState: 'loading' })
+    await vi.advanceTimersByTimeAsync(8000); await tick()
+    expect(view.text()).toContain(t('googleSignIn')); expect(view.find('nav')).toHaveLength(0)
+    click(t('tryLocal')); await tick()
+    const headerSignIn = buttons().find(button => view.text(button) === t('signIn'))
+    expect(headerSignIn.props.disabled).toBe(false)
+    headerSignIn.props.onClick(); await tick()
+    const button = buttons().find(button => view.text(button) === t('googleSignIn'))
+    expect(button.props.disabled).toBe(false)
+    button.props.onClick(); expect(s.auth.signIn).toHaveBeenCalledOnce()
+  })
+  it('keeps a signed-in removal on cloud home until the user explicitly selects local', async () => {
+    const s = await setup()
+    s.sync.activeId.value = ''; s.sync.status.value = 'home'; s.sync.banner.value = 'tripRemoved'; await tick()
+    expect(view.text()).toContain(t('cloudHome')); expect(view.text()).toContain(t('tripRemoved'))
+    expect(view.find('nav')).toHaveLength(0); expect(view.text()).not.toContain('企鵝')
+    click(t('newTrip')); expect(s.sync.newTrip).toHaveBeenCalledOnce()
+    click(t('switchToLocal')); await tick(); expect(view.find('nav')).toHaveLength(1)
+    expect(s.sync.useLocal).toHaveBeenCalledOnce()
+  })
+
   it.each([
     { width: 375, height: 667, language: 'zh' }, { width: 390, height: 844, language: 'zh' },
     { width: 375, height: 667, language: 'en' }, { width: 390, height: 844, language: 'en' },
@@ -156,7 +202,7 @@ describe('mobile shell and navigation', () => {
     s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
     expect(byLabel(t('editExpense'))).toBeUndefined(); expect(view.text()).not.toContain(t('saveChanges'))
   })
-  it('updates data, title, role and tabs together on a trip snapshot and restores local on sign-out', async () => {
+  it('updates data, title, role and tabs together on a trip snapshot and returns to login on sign-out', async () => {
     const s = await setup()
     byLabel(t('myTrips')).props.onClick(); await tick()
     click('Second'); await tick(); expect(s.sync.selectTrip).toHaveBeenCalledWith('second')
@@ -168,8 +214,8 @@ describe('mobile shell and navigation', () => {
     click('成員'); await tick(); expect(view.text()).toContain('Bob')
     click('我的帳務'); await tick()
     s.auth.user.value = null; s.sync.activeId.value = ''; s.sync.status.value = 'local'; source.endCloudSession(); await tick()
-    expect(navButtons().map(button => view.text(button))).toEqual(['記帳', '明細', '結算', '成員'])
-    expect(view.text()).not.toContain('Second'); expect(view.text()).not.toContain('Bob'); expect(view.text()).toContain('本機')
+    expect(view.find('nav')).toHaveLength(0)
+    expect(view.text()).not.toContain('Second'); expect(view.text()).not.toContain('Bob'); expect(view.text()).toContain(t('googleSignIn'))
   })
   it('shows foreign FX failures and refresh in the form, without changing amount entry', async () => {
     const s = await setup()
@@ -185,14 +231,15 @@ describe('mobile shell and navigation', () => {
     s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
     click('成員'); await tick(); expect(view.find('input')).toHaveLength(0)
   })
-  it('keeps invitation login, confirmation and retry above the mobile navigation', async () => {
+  it('shows invitation login and retry on a full page without mobile navigation', async () => {
     const s = await setup({ signedIn: false, cloud: false })
     s.sync.join.value = { state: 'logged-out' }; await tick()
-    expect(view.text()).toContain(t('joinLoggedOut')); click(t('joinSignIn')); expect(s.auth.signIn).toHaveBeenCalledOnce()
-    s.sync.join.value = { state: 'confirm', tripName: 'Invited', role: 'viewer' }; await tick()
-    expect(view.text()).toContain('Invited'); click(t('joinTrip')); expect(s.sync.confirmJoin).toHaveBeenCalledOnce()
+    expect(view.text()).toContain(t('joinLoggedOut')); click(t('googleSignIn')); expect(s.auth.signIn).toHaveBeenCalledOnce()
+    s.sync.join.value = { state: 'joining', tripName: 'Invited', role: 'viewer' }; await tick()
+    expect(view.text()).toContain('Invited'); expect(s.sync.confirmJoin).not.toHaveBeenCalled()
     s.sync.join.value = { state: 'offline' }; await tick(); click(t('retrySync')); expect(s.sync.retryJoin).toHaveBeenCalledOnce()
-    click(t('close')); expect(s.sync.closeJoin).toHaveBeenCalledOnce()
+    expect(view.find('nav')).toHaveLength(0)
+    click(t('switchToLocal')); await tick(); expect(s.sync.useLocal).toHaveBeenCalled()
     expect(view.find('nav')).toHaveLength(1)
   })
   it('keeps sync errors and retry readable without a normal status row', async () => {
@@ -228,12 +275,12 @@ describe('mobile trip and account menus', () => {
     for (const key of ['shareTrip', 'restoreDefaults']) expect(buttons().some(button => view.text(button) === t(key))).toBe(role !== 'viewer')
     expect(buttons().some(button => view.text(button) === t('deleteTrip'))).toBe(role === 'owner')
     expect(buttons().some(button => view.text(button) === t('leaveTrip'))).toBe(role !== 'owner')
-    for (const key of ['accountMembers', 'newTrip', 'uploadAsNew']) expect(view.text()).toContain(t(key))
+    for (const key of ['accountMembers', 'newTrip', 'uploadLocal']) expect(view.text()).toContain(t(key))
   })
   it('offers only local-capable trip settings when unconfigured, retaining restore confirmation', async () => {
     await setup({ configured: false, signedIn: false, cloud: false })
     byLabel(t('myTrips')).props.onClick(); await tick()
-    for (const key of ['shareTrip', 'accountMembers', 'newTrip', 'uploadAsNew', 'deleteTrip']) expect(view.text()).not.toContain(t(key))
+    for (const key of ['shareTrip', 'accountMembers', 'newTrip', 'uploadLocal', 'deleteTrip']) expect(view.text()).not.toContain(t(key))
     click(t('restoreDefaults')); await tick(); expect(confirm).toHaveBeenCalledWith(t('confirmRestore'))
   })
   it('hides rename and restore during read-only, and forwards existing create/upload actions', async () => {
@@ -241,6 +288,6 @@ describe('mobile trip and account menus', () => {
     byLabel(t('myTrips')).props.onClick(); await tick()
     expect(view.text()).not.toContain(t('renameTrip')); expect(view.text()).not.toContain(t('restoreDefaults'))
     click(t('newTrip')); await tick(); expect(s.sync.newTrip).toHaveBeenCalledOnce()
-    byLabel(t('myTrips')).props.onClick(); await tick(); click(t('uploadAsNew')); await tick(); expect(s.sync.uploadLocal).toHaveBeenCalledOnce()
+    byLabel(t('myTrips')).props.onClick(); await tick(); click(t('uploadLocal')); await tick(); expect(s.sync.uploadLocal).toHaveBeenCalledOnce()
   })
 })

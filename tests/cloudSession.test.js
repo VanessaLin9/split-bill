@@ -9,11 +9,11 @@ vi.mock('../src/composable/useCloudSync', () => ({ useCloudSync: (...args) => {
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 it('keeps unconfigured startup local and handles an invitation without loading collaboration', async () => {
   const map = new Map(), session = { getItem: key => map.get(key), setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) }
-  vi.stubGlobal('sessionStorage', session)
+  vi.stubGlobal('localStorage', session)
   vi.stubGlobal('location', { hash: '#join=t.' + 'a'.repeat(43), pathname: '/split-bill/', search: '' })
   const replaceState = vi.fn(); vi.stubGlobal('history', { replaceState })
   const source = {}, sync = useCloudSession({ configured: false }, source)
-  expect(sync.join.value.state).toBe('unconfigured'); expect(replaceState).toHaveBeenCalled()
+  expect(sync.join.value.state).toBe('unconfigured'); expect(replaceState).not.toHaveBeenCalled()
   expect(session.getItem('split-bill:pending-join')).toBeTruthy()
   await sync.selectTrip('t'); expect(mock.start).not.toHaveBeenCalled()
   sync.closeJoin(); expect(sync.join.value).toBeNull(); sync.stop()

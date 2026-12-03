@@ -156,7 +156,7 @@ export function createCloudStore(getClient = getFirebase) {
   async function joinTrip(id, token, user) {
     const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
     try {
-      const trip = await f.getDoc(parent)
+      const trip = await f.getDocFromServer(parent)
       if (trip.exists() && trip.data().memberUids.includes(user.uid)) return
     } catch (error) { if (error.code !== 'permission-denied') throw error }
     const invite = await getInvite(id, token)

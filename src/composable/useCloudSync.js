@@ -5,29 +5,25 @@ import { lazyCloudStore } from '../lib/lazyCloudStore'
 import { roleOf, sameValue } from '../lib/cloudTrip'
 import { planLogin } from '../lib/loginPlan'
 import { resolveUploadCurrency } from '../lib/uploadCurrency'
-import { parseJoinHash } from '../lib/invite'
+import { capturePendingInvite, clearPendingInvite } from '../lib/invite'
+import { readUploadDecision, saveUploadDecision } from '../lib/uploadDecision'
 
 const clone = value => JSON.parse(JSON.stringify(value))
 const equal = sameValue
 const selectedKey = uid => `split-bill:cloud-selected:${uid}`
-const joinKey = 'split-bill:pending-join'
 const editableMember = member => member && Object.fromEntries(Object.entries(member).filter(([key]) => key !== 'claimedBy'))
 
 export function useCloudSync(auth, source, { store = lazyCloudStore, storage = globalThis.localStorage,
-  session = globalThis.sessionStorage, location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user) } = {}) {
+  location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user), pending: capturedPending } = {}) {
   const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId } = state
   let user, epoch = 0, selection = 0, stopList, stopTrip, baseline, snapshot, listenerError = false, initialized = false, listFailed = false
   const overlays = new Map()
   let revision = 0, joinGeneration = 0
-  let pending
-  try { pending = parseJoinHash(location?.hash) || JSON.parse(session?.getItem(joinKey) || 'null') } catch { pending = null }
-  if (pending && !parseJoinHash(`#join=${pending.tripId}.${pending.token}`)) pending = null
-  if (location?.hash?.startsWith('#join=')) {
-    if (!pending) join.value = { state: 'invalid' }
-    try { if (pending) session?.setItem(joinKey, JSON.stringify(pending)) } catch { /* memory survives popup login */ }
-    history?.replaceState(null, '', `${location.pathname}${location.search || ''}`)
-  }
+  let listTimer, retryTimer
+  let pending = capturedPending === undefined ? capturePendingInvite({ storage, location }) : capturedPending
+  let openingInvite = null
   if (pending) join.value = { state: auth.configured ? 'logged-out' : 'unconfigured', ...pending }
+  else if (location?.hash?.startsWith('#join=')) join.value = { state: 'invalid' }
   function fail(cause) { error.value = cause.code || cause.message || String(cause); status.value = 'error' }
   function metaStatus(meta = {}) {
     if (status.value === 'error' && error.value) return
@@ -35,14 +31,26 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       meta.hasPendingWrites ? 'syncing' : 'synced'
   }
   function local() {
-    ++selection; stopTrip?.(); stopTrip = null; baseline = snapshot = null; overlays.clear()
+    clearTimeout(retryTimer); ++selection; stopTrip?.(); stopTrip = null; baseline = snapshot = null; overlays.clear()
     activeId.value = ''; tripDoc.value = null; people.value = []; claimRows.value = []; role.value = 'owner'
     source.endCloudSession(); source.setReadOnly(false); status.value = 'local'; busy.value = false
   }
+  function cloudHome() {
+    local()
+    source.setReadOnly(true)
+    status.value = 'home'
+  }
   function fallback(reason, id = activeId.value) {
+    if (openingInvite) {
+      const request = openingInvite
+      openingInvite = null
+      cloudHome()
+      join.value = { ...request, state: reason === 'tripDeleted' ? 'invalid' : 'denied' }
+      return
+    }
     if (reason) banner.value = reason
     trips.value = trips.value.filter(trip => trip.id !== id)
-    local()
+    cloudHome()
     if (trips.value.length) void selectTrip(trips.value[0].id)
   }
   function overlayChanges(before, next, revision) {
@@ -91,8 +99,10 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       if (snapshot) { baseline = applyOverlays(snapshot.data); source.setCloudTrip(baseline, write) }
     })
   }
-  async function selectTrip(id) {
+  async function selectTrip(id, { invite = null, attempt = 0 } = {}) {
     if (!user || !id) return
+    clearTimeout(retryTimer)
+    openingInvite = invite
     const token = ++selection, account = user
     stopTrip?.(); overlays.clear(); baseline = snapshot = null; listenerError = false
     activeId.value = id; people.value = []; claimRows.value = []; tripDoc.value = null; busy.value = true; error.value = ''; status.value = 'syncing'
@@ -107,7 +117,15 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
         busy.value = status.value !== 'offline'
         return
       }
-      if (!value.trip.memberUids?.includes(account.uid)) { fallback('tripRemoved', id); return }
+      if (!value.trip.memberUids?.includes(account.uid)) {
+        if (value.metadata?.fromCache) { busy.value = true; status.value = 'syncing'; source.setReadOnly(true); return }
+        fallback('tripRemoved', id); return
+      }
+      if (openingInvite) {
+        if (value.metadata?.fromCache) { busy.value = true; status.value = 'syncing'; return }
+        openingInvite = null; join.value = null
+      }
+
       snapshot = value; tripDoc.value = value.trip; role.value = roleOf(value.trip, account.uid)
       claimRows.value = value.data.trip.members
       people.value = (value.trip.memberUids || []).map(uid => ({ uid, ...(value.people?.find(row => row.id === uid)?.data || {}), role: roleOf(value.trip, uid) }))
@@ -118,13 +136,24 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     }, cause => {
       if (token !== selection) return
       busy.value = false; listenerError = true
-      if (cause.code === 'permission-denied') fallback('tripRemoved', id)
+      if (cause.code === 'permission-denied') {
+        // Any of the four listeners can fail; stop them as a group and retry once per attempt.
+        ++selection; stopTrip?.(); clearTimeout(retryTimer); source.setReadOnly(true)
+        if (attempt < 3) {
+          busy.value = true; status.value = 'syncing'
+          retryTimer = setTimeout(() => { void selectTrip(id, { invite: openingInvite, attempt: attempt + 1 }) }, 1000)
+        } else fallback('tripRemoved', id)
+      }
+      else if (openingInvite) {
+        const request = openingInvite; openingInvite = null
+        cloudHome(); join.value = { ...request, state: joinError(cause) }
+      }
       else if (snapshot) { error.value = ''; status.value = 'offline' }
       else fail(cause)
     })
   }
   async function upload(data, asNew = false) {
-    if (!user || busy.value) return
+    if (!user || busy.value) return false
     const value = clone(data), token = epoch, account = user
     if (asNew) { value.trip.id = makeId(); value.trip.createdAt = new Date().toISOString() }
     value.trip.updatedAt = new Date().toISOString()
@@ -158,6 +187,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       const resolved = resolveUploadCurrency(plan.data, currency)
       if (!resolved) return
       dialog.value = null
+      saveUploadDecision(user.uid, 'uploaded', plan.data.trip.id, storage)
       await upload(resolved, plan.asNew)
       return
     }
@@ -167,28 +197,10 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       return
     }
     dialog.value = null
-    if (choice === 'later') { status.value = 'local'; return }
-    if (choice === 'cloud' || choice === 'skip') await selectTrip(plan.id)
-  }
-  async function prepareJoin(token) {
-    if (!pending) return
-    const generation = ++joinGeneration
-    dialog.value = null
-    if (!auth.configured) { join.value = { ...pending, state: 'unconfigured' }; return }
-    if (!user) { join.value = { ...pending, state: 'logged-out' }; return }
-    join.value = { ...pending, state: 'loading' }
-    try {
-      // Existing members can open the trip even when their old invite was revoked.
-      let existing = trips.value.find(row => row.id === pending.tripId)
-      if (!existing) {
-        try { existing = await store.getTrip(pending.tripId) }
-        catch (cause) { if (cause.code !== 'permission-denied') throw cause }
-      }
-      if (token !== epoch || generation !== joinGeneration || !pending) return
-      if (existing?.memberUids?.includes(user.uid)) { const id = pending.tripId; closeJoin(); await selectTrip(id); return }
-      const invite = await store.getInvite(pending.tripId, pending.token)
-      if (token === epoch && generation === joinGeneration && pending) join.value = { ...pending, ...invite, state: 'confirm' }
-    } catch (cause) { if (token === epoch && generation === joinGeneration && pending) join.value = { ...pending, state: joinError(cause), code: cause.code || cause.message } }
+    if (!['later', 'cloud', 'skip'].includes(choice)) return
+    saveUploadDecision(user.uid, choice === 'later' ? 'later' : 'skipped', source.getLocalTrip().trip.id, storage)
+    if (plan.id) await selectTrip(plan.id)
+    else cloudHome()
   }
   function joinError(cause) {
     return (cause.code || cause.message) === 'cloud/link-expired' ? 'expired' :
@@ -196,42 +208,69 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       globalThis.navigator?.onLine === false || ['unavailable', 'deadline-exceeded'].includes(cause.code) ? 'offline' : 'invalid'
   }
   function closeJoin() {
-    ++joinGeneration; pending = null; join.value = null
-    try { session?.removeItem(joinKey) } catch { /* optional browser storage */ }
+    ++joinGeneration; pending = null; openingInvite = null; join.value = null
+    clearPendingInvite(storage)
+    if (location?.hash?.startsWith('#join=')) history?.replaceState(null, '', `${location.pathname}${location.search || ''}`)
   }
-  async function confirmJoin() {
-    if (!user || join.value?.state !== 'confirm') return
-    const request = pending, token = epoch, account = user
-    join.value = { ...join.value, state: 'joining' }
+  async function prepareJoin(token) {
+    const request = pending || (join.value?.tripId ? { ...join.value } : null)
+    if (!request) return
+    const generation = ++joinGeneration, account = user
+    dialog.value = null
+    if (!auth.configured) { join.value = { ...request, state: 'unconfigured' }; return }
+    if (!account) { join.value = { ...request, state: 'logged-out' }; return }
+    join.value = { ...request, state: 'joining' }
     try {
+      // Always use the server-first idempotent join; list cache is never membership evidence.
       await store.joinTrip(request.tripId, request.token, account)
-      if (token !== epoch) return
-      closeJoin(); await selectTrip(request.tripId)
-    } catch (cause) { if (token === epoch) join.value = { ...request, state: joinError(cause), code: cause.code || cause.message } }
+      if (token !== epoch || generation !== joinGeneration) return
+      clearPendingInvite(storage); pending = null
+      if (location?.hash?.startsWith('#join=')) history?.replaceState(null, '', `${location.pathname}${location.search || ''}`)
+      await selectTrip(request.tripId, { invite: request })
+    } catch (cause) {
+      if (token === epoch && generation === joinGeneration) {
+        cloudHome()
+        join.value = { ...request, state: joinError(cause) }
+      }
+    }
   }
   function login(account) {
     const token = ++epoch, skipMigration = !!pending || !!join.value
+    clearTimeout(listTimer); listTimer = undefined; ++joinGeneration; openingInvite = null
     stopList?.(); local(); user = account; trips.value = []; dialog.value = null; error.value = ''; initialized = false; listFailed = false
-    if (!account || !auth.configured) { if (pending) void prepareJoin(token); return }
+    if (!account || !auth.configured) { if (pending) void prepareJoin(token); else if (join.value?.state !== 'invalid') join.value = null; return }
+    status.value = 'loading'; source.setReadOnly(true)
     void store.ensureUserDoc(account).catch(cause => { if (token === epoch) fail(cause) })
     if (pending) void prepareJoin(token)
+    let cachedRows
+    const initialize = rows => {
+      if (initialized || token !== epoch) return
+      initialized = true; clearTimeout(listTimer)
+      if (skipMigration) return
+      let lastSelected
+      try { lastSelected = storage?.getItem(selectedKey(account.uid)) } catch { /* optional selection */ }
+      const plan = planLogin({ local: source.getLocalTrip(), cloudTrips: rows, lastSelected, uid: account.uid,
+        decision: readUploadDecision(account.uid, storage) })
+      if (plan.type === 'create-empty') void upload(defaultTrip())
+      else if (plan.type === 'use-cloud') void selectTrip(plan.id)
+      else { dialog.value = plan; cloudHome() }
+    }
     stopList = store.subscribeTrips(account.uid, (rows, metadata = {}) => {
       if (token !== epoch) return
       trips.value = rows
-      if (activeId.value && !metadata.fromCache && !rows.some(row => row.id === activeId.value) && snapshot) { fallback('tripUnavailable'); return }
+      if (!skipMigration && activeId.value && !metadata.fromCache && !rows.some(row => row.id === activeId.value) && snapshot) { fallback('tripUnavailable'); return }
       if (initialized) return
-      // An empty cache says nothing about trips not downloaded on this device yet.
-      if (!rows.length && metadata.fromCache) { status.value = globalThis.navigator?.onLine === false ? 'offline' : 'syncing'; return }
-      initialized = true
-      if (skipMigration) return
-      let lastSelected
-      try { lastSelected = storage.getItem(selectedKey(account.uid)) } catch { /* selection is optional */ }
-      const plan = planLogin({ local: source.getLocalTrip(), cloudTrips: rows, lastSelected, uid: account.uid })
-      if (plan.type === 'create-empty') void upload(defaultTrip())
-      else if (plan.type === 'use-cloud') void selectTrip(plan.id)
-      else { dialog.value = plan; status.value = 'local' }
-    }, cause => { if (token === epoch) { listFailed = true; fail(cause) } })
+      if (skipMigration) { initialized = true; return }
+      if (metadata.fromCache && globalThis.navigator?.onLine !== false) {
+        cachedRows = rows
+        status.value = 'loading'
+        listTimer ??= setTimeout(() => initialize(cachedRows), 8000)
+        return
+      }
+      initialize(rows)
+    }, cause => { if (token === epoch) { clearTimeout(listTimer); listFailed = true; fail(cause) } })
   }
+
   async function leave() {
     if (!user || !activeId.value || role.value === 'owner') return
     const id = activeId.value, token = epoch
@@ -263,11 +302,18 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   const offline = () => { if (activeId.value) status.value = 'offline' }
   globalThis.window?.addEventListener('online', online); globalThis.window?.addEventListener('offline', offline)
   function stop() {
+    clearTimeout(listTimer); clearTimeout(retryTimer); ++joinGeneration
     ++epoch; ++selection; unwatch(); stopList?.(); stopTrip?.(); source.endCloudSession()
     globalThis.window?.removeEventListener('online', online); globalThis.window?.removeEventListener('offline', offline)
   }
   return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claims, myClaimId, choose, selectTrip,
     claimMember: memberId => changeClaim('claimMember', memberId), unclaimMember: uid => changeClaim('unclaimMember', uid),
-    newTrip: () => upload(defaultTrip()), uploadLocal: () => { if (!dialog.value) promptUpload(true) }, retry, stop,
-    confirmJoin, closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
+    newTrip: () => upload(defaultTrip()), uploadLocal: () => {
+      if (dialog.value || busy.value || !user) return
+      const data = source.getLocalTrip(), conflict = trips.value.find(row => row.id === data.trip.id)
+      if (conflict) dialog.value = { type: 'conflict-prompt', id: conflict.id, canOverwrite: conflict.ownerUid === user.uid }
+      else promptUpload(true)
+    }, retry, stop,
+    useLocal: () => { closeJoin(); clearTimeout(listTimer); initialized = true; dialog.value = null; banner.value = ''; local() },
+    confirmJoin: () => prepareJoin(epoch), closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
 }

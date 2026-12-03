@@ -14,3 +14,20 @@ it('builds a base-aware hash link and splits on the last dot', () => {
   expect(parseJoinHash(`#join=trip.id.${token}`)).toEqual({ tripId: 'trip.id', token })
   for (const hash of ['', '#other=x', '#join=', '#join=x', '#join=.abc', '#join=x.short', '#join=a/b.' + token, '#join=x.' + token + '&x=y']) expect(parseJoinHash(hash)).toBeNull()
 })
+
+it('expires and removes corrupt pending invites from localStorage', async () => {
+  const { capturePendingInvite, pendingJoinKey, pendingJoinMaxAge } = await import('../src/lib/invite')
+  let value = null
+  const storage = { getItem: () => value, setItem: (key, next) => { value = next }, removeItem: vi.fn(() => { value = null }) }
+  const token = makeToken(), now = 100000000
+  const saved = capturePendingInvite({ storage, location: { hash: `#join=t.${token}` }, now })
+  expect(saved).toEqual({ tripId: 't', token, savedAt: now })
+  expect(capturePendingInvite({ storage, location: {}, now: now + pendingJoinMaxAge - 1 })).toEqual(saved)
+  expect(capturePendingInvite({ storage, location: {}, now: now + pendingJoinMaxAge })).toBeNull()
+  expect(storage.removeItem).toHaveBeenCalledWith(pendingJoinKey)
+  for (const corrupt of ['{', '{}', JSON.stringify({ tripId: 't', token }), JSON.stringify({ ...saved, savedAt: now + 1 }), JSON.stringify({ ...saved, token: 'bad' })]) {
+    value = corrupt
+    expect(capturePendingInvite({ storage, location: {}, now })).toBeNull()
+    expect(value).toBeNull()
+  }
+})
