@@ -1,22 +1,20 @@
 <template>
-  <div v-if="join" class="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4">
-    <section role="dialog" aria-modal="true" :aria-label="t('joinTitle')" class="w-full max-w-md rounded-2xl bg-slate-900 border border-white/20 p-6 text-white">
-      <h2 class="text-lg font-semibold mb-3">{{ t('joinTitle') }}</h2>
-      <p class="mb-4">{{ t(messages[join.state] || 'cloudLoading') }}</p>
-      <p v-if="join.tripName" class="mb-4">{{ join.tripName }} · {{ t(join.role) }}</p>
-      <p v-if="join.code && join.state !== 'expired'" role="alert" class="text-amber-200 mb-4">{{ join.code }}</p>
-      <div class="flex flex-wrap gap-4">
-        <button v-if="join.state === 'logged-out'" :disabled="busy" @click="$emit('sign-in')">{{ t('joinSignIn') }}</button>
-        <button v-if="join.state === 'confirm'" @click="$emit('join')">{{ t('joinTrip') }}</button>
-        <button v-if="['offline', 'denied', 'invalid'].includes(join.state)" @click="$emit('retry')">{{ t('retrySync') }}</button>
-        <button :disabled="join.state === 'joining'" @click="$emit('close')">{{ t('close') }}</button>
-      </div>
-    </section>
-  </div>
+  <section v-if="join" class="w-full max-w-md space-y-5 text-white" :aria-label="t('joinTitle')">
+    <h1 class="text-2xl font-semibold">{{ join.state === 'logged-out' ? t('inviteLoginTitle').replace('{name}', join.tripName || t('sharedTrip')) : t('joinTitle') }}</h1>
+    <p :role="errors.includes(join.state) ? 'alert' : 'status'">{{ t(messages[join.state] || 'cloudLoading') }}</p>
+    <p v-if="join.tripName && join.state !== 'logged-out'">{{ join.tripName }}</p>
+    <InAppBrowserNotice v-if="join.state === 'logged-out'" :pending="join" :error="error" :t="t" />
+    <p v-if="error" role="alert" class="text-amber-200">{{ t('authError') }}</p>
+    <button v-if="join.state === 'logged-out'" :disabled="busy" class="w-full min-h-12 rounded-xl bg-blue-600 px-5 py-3 text-lg disabled:opacity-50" @click="$emit('sign-in')">{{ t('googleSignIn') }}</button>
+    <button v-if="errors.includes(join.state)" class="w-full min-h-12 rounded-xl bg-blue-600 px-5 py-3" @click="$emit('retry')">{{ t('retrySync') }}</button>
+    <button v-if="!['joining', 'loading'].includes(join.state)" class="min-h-11 text-sm text-blue-200 underline" @click="$emit('close')">{{ t(join.state === 'logged-out' ? 'cancelInviteLocal' : 'switchToLocal') }}</button>
+  </section>
 </template>
 <script setup>
-defineProps({ join: Object, busy: Boolean, t: Function })
-defineEmits(['sign-in', 'join', 'close', 'retry'])
-const messages = { unconfigured: 'joinUnconfigured', 'logged-out': 'joinLoggedOut', confirm: 'joinConfirm',
-  expired: 'joinExpired', invalid: 'joinInvalid', denied: 'joinDenied', offline: 'joinOffline', loading: 'cloudLoading', joining: 'syncing' }
+import InAppBrowserNotice from './InAppBrowserNotice.vue'
+defineProps({ join: Object, busy: Boolean, error: String, t: Function })
+defineEmits(['sign-in', 'close', 'retry'])
+const errors = ['expired', 'invalid', 'denied', 'offline']
+const messages = { unconfigured: 'joinUnconfigured', 'logged-out': 'joinLoggedOut',
+  expired: 'joinExpired', invalid: 'joinInvalid', denied: 'joinDenied', offline: 'joinOffline', loading: 'cloudLoading', joining: 'cloudLoading' }
 </script>

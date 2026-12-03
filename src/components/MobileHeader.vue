@@ -28,7 +28,7 @@
         </ul>
         <div class="flex flex-col gap-2 mb-4">
           <button :disabled="busy" class="menu-action" @click="act('new')">{{ t('newTrip') }}</button>
-          <button :disabled="busy" class="menu-action" @click="act('upload')">{{ t('uploadAsNew') }}</button>
+          <button :disabled="busy" class="menu-action" @click="act('upload')">{{ t('uploadLocal') }}</button>
         </div>
       </template>
       <h3 class="font-medium mb-2">{{ t('tripSettings') }}</h3>

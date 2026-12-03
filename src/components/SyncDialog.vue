@@ -91,6 +91,6 @@ export function dialogChoices(type) {
   if (type === 'new-upload-prompt') return [
     { value: 'new', label: 'uploadAsNew' }, { value: 'skip', label: 'skipLocal' },
   ]
-  return [{ value: 'upload', label: 'uploadLocal' }, { value: 'later', label: 'notNow' }]
+  return [{ value: 'upload', label: 'uploadChoice' }, { value: 'later', label: 'notNow' }]
 }
 </script>

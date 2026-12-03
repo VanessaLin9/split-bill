@@ -11,7 +11,7 @@
     <button v-if="activeId && (role === 'owner' || role === 'editor')" :disabled="busy" @click="$emit('share')">{{ t('shareTrip') }}</button>
     <button v-if="activeId" :disabled="busy" @click="$emit('people')">{{ t('accountMembers') }}</button>
     <button v-if="activeId && role === 'owner'" :disabled="busy" @click="$emit('delete')">{{ t('deleteTrip') }}</button>
-    <button :disabled="busy" @click="$emit('upload')">{{ t('uploadAsNew') }}</button>
+    <button :disabled="busy" @click="$emit('upload')">{{ t('uploadLocal') }}</button>
     <span role="status" :class="status === 'error' ? 'text-amber-200' : 'text-blue-200'">{{ t(statusKeys[status] || 'syncLocal') }}</span>
     <button v-if="status === 'error'" @click="$emit('retry')" class="underline">{{ t('retrySync') }}</button>
     <span v-if="error" role="alert" class="w-full text-amber-200 break-words">{{ t('syncErrorDetail') }} ({{ error }})</span>

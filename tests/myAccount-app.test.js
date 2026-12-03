@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h, nextTick, ref } from 'vue'
 import { mount, withRender } from './helpers/vueRenderer'
+import entrySource from '../src/components/EntryPage.vue?raw'
+import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
+import invitePageSource from '../src/components/JoinDialog.vue?raw'
 import appSource from '../src/App.vue?raw'
 import panelSource from '../src/components/MyAccountPanel.vue?raw'
 
@@ -38,9 +41,13 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
   source.setReadOnly(true)
   session.auth = { configured, user: ref(loggedIn ? { uid: 'viewer' } : null), status: ref('ready'), error: ref(''), start: vi.fn(), stop: vi.fn() }
   session.sync = { activeId: ref(cloud ? data.trip.id : ''), role: ref('viewer'), people: ref([]), myClaimId: ref(claim ? id : ''),
-    banner: ref(''), join: ref(null), trips: ref([]), status: ref('synced'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn() }
+    banner: ref(''), join: ref(null), trips: ref([]), status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(), useLocal: vi.fn(() => { session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   const Panel = (await import('../src/components/MyAccountPanel.vue')).default
   Panel.render = withRender(Panel, panelSource).render
+  for (const [name, raw] of [['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource]]) {
+    const component = (await import(`../src/components/${name}.vue`)).default
+    component.render = withRender(component, raw).render
+  }
   const App = (await import('../src/App.vue')).default
   view = mount(withRender(App, appSource))
   await tick()
@@ -48,6 +55,7 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
     const button = view.find('button').find(button => view.text(button) === text)
     expect(button, text).toBeTruthy(); button.props.onClick()
   }
+  if (configured && (!loggedIn || !cloud)) { click(loggedIn ? '改用本機版本' : '先用本機版本'); await tick() }
   return { ...session, click }
 }
 
@@ -79,9 +87,9 @@ describe('conditional account view in App', () => {
     if (change === 'unclaim') s.sync.myClaimId.value = ''
     if (change === 'trip-switch') s.sync.activeId.value = 'another'
     if (change === 'logout') s.auth.user.value = null
-    if (change === 'local') s.sync.activeId.value = ''
+    if (change === 'local') { s.sync.activeId.value = ''; s.sync.status.value = 'home'; await tick(); s.click('改用本機版本') }
     await tick()
-    expect(view.text()).toContain('Members stub')
+    expect(view.text()).toContain(change === 'logout' ? '使用 Google 登入' : 'Members stub')
     expect(view.text()).not.toContain('我的總付款')
     if (change === 'unclaim') {
       s.click('我的帳務'); await tick(); expect(view.text()).toContain('還沒認領分帳成員')

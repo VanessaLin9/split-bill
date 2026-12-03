@@ -7,6 +7,8 @@ import { compile } from '@vue/compiler-dom'
 import ShareDialog from '../src/components/ShareDialog.vue'
 import shareSource from '../src/components/ShareDialog.vue?raw'
 import JoinDialog from '../src/components/JoinDialog.vue'
+import InAppBrowserNotice from '../src/components/InAppBrowserNotice.vue'
+import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
 import joinSource from '../src/components/JoinDialog.vue?raw'
 import PeopleDialog from '../src/components/PeopleDialog.vue'
 import peopleSource from '../src/components/PeopleDialog.vue?raw'
@@ -31,6 +33,7 @@ function withRender(component, source) {
   const { code } = compile(descriptor.template.content, { mode: 'function', prefixIdentifiers: true, bindingMetadata: bindings })
   return { ...component, render: new Function('Vue', code)(Vue) }
 }
+InAppBrowserNotice.render = withRender(InAppBrowserNotice, noticeSource).render
 const components = [withRender(ShareDialog, shareSource), withRender(JoinDialog, joinSource), withRender(PeopleDialog, peopleSource)]
 function mount(component, props) {
   const node = type => ({ type, props: {}, children: [], focus() {} })
@@ -114,17 +117,17 @@ describe('collaboration dialogs', () => {
     expect(store.revokeInvite).toHaveBeenCalledWith('t', 'theirs')
     view.unmount()
   })
-  it.each(['unconfigured', 'logged-out', 'confirm', 'invalid', 'expired', 'denied', 'offline'])('renders join %s with translations', async state => {
+  it.each(['unconfigured', 'logged-out', 'joining', 'invalid', 'expired', 'denied', 'offline'])('renders join %s with translations', async state => {
     for (const language of ['zh', 'en']) {
       const html = await render(JoinDialog, { join: { state, tripName: 'Seoul', role: 'viewer' }, t: key => translations[language][key] })
-      expect(html).toContain('role="dialog"'); expect(html).toContain('Seoul'); expect(html).not.toContain('undefined')
+      expect(html).toContain('<section'); expect(html).toContain('Seoul'); expect(html).not.toContain('undefined')
     }
   })
-  it.each(['zh', 'en'])('explains expiry with only a close action in %s', async language => {
+  it.each(['zh', 'en'])('explains expiry with retry and an explicit local choice in %s', async language => {
     const translate = key => translations[language][key]
     const view = mount(components[1], { join: { state: 'expired' }, t: translate })
     expect(view.find('p').some(p => p.text === translate('joinExpired'))).toBe(true)
-    expect(view.find('button').map(button => button.text)).toEqual([translate('close')])
+    expect(view.find('button').map(button => button.text)).toEqual([translate('retrySync'), translate('switchToLocal')])
     view.unmount()
   })
   it('defaults to seven days, renders expiry states, and regenerates with the selected expiry', async () => {
@@ -177,13 +180,14 @@ describe('collaboration dialogs', () => {
     expect(view.find('p').some(p => p.text === t('inviteExpired'))).toBe(true)
     view.unmount(); expect(vi.getTimerCount()).toBe(0)
   })
-  it('emits sign-in, join, close and retry actions from actual buttons', async () => {
+  it('emits sign-in, explicit cancellation and retry actions without a join confirmation from actual buttons', async () => {
     const emitted = [], view = mount(components[1], { join: { state: 'logged-out' }, t,
       onSignIn: () => emitted.push('sign-in'), onJoin: () => emitted.push('join'), onClose: () => emitted.push('close'), onRetry: () => emitted.push('retry') })
-    view.click(t('joinSignIn')); view.state.join = { state: 'confirm' }; await tick()
-    view.click(t('joinTrip')); view.state.join = { state: 'invalid' }; await tick()
-    view.click(t('retrySync')); view.click(t('close'))
-    expect(emitted).toEqual(['sign-in', 'join', 'retry', 'close']); view.unmount()
+    view.click(t('googleSignIn')); view.state.join = { state: 'joining' }; await tick()
+    expect(view.find('button')).toHaveLength(0)
+    view.state.join = { state: 'invalid' }; await tick()
+    view.click(t('retrySync')); view.click(t('switchToLocal'))
+    expect(emitted).toEqual(['sign-in', 'retry', 'close']); view.unmount()
   })
   it('lists existing links, revokes and regenerates editor/viewer links', async () => {
     vi.stubGlobal('location', { origin: 'https://example.com' })

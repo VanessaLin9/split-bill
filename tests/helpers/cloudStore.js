@@ -23,6 +23,7 @@ export function setup() {
       return batch
     },
   }
+  f.getDocFromServer = f.getDoc
   f.getDocsFromServer = f.getDocs
   return { store: createCloudStore(async () => ({ db: {}, firestore: f })), f, batches, events, documents, listeners, snap }
 }

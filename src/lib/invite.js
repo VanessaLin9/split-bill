@@ -12,3 +12,25 @@ export function parseJoinHash(hash) {
   const tripId = value.slice(0, dot), token = value.slice(dot + 1)
   return dot > 0 && /^[\w.-]+$/.test(tripId) && /^[\w-]{20,}$/.test(token) ? { tripId, token } : null
 }
+
+export const pendingJoinKey = 'split-bill:pending-join'
+export const pendingJoinMaxAge = 24 * 60 * 60 * 1000
+export function clearPendingInvite(storage = globalThis.localStorage) {
+  try { storage?.removeItem(pendingJoinKey) } catch { /* storage can be unavailable */ }
+}
+export function capturePendingInvite({ storage = globalThis.localStorage, location = globalThis.location, now = Date.now() } = {}) {
+  const hashInvite = parseJoinHash(location?.hash)
+  if (location?.hash?.startsWith('#join=')) {
+    if (!hashInvite) { clearPendingInvite(storage); return null }
+    const pending = { ...hashInvite, savedAt: now }
+    try { storage?.setItem(pendingJoinKey, JSON.stringify(pending)) } catch { /* keep in memory */ }
+    return pending
+  }
+  try {
+    const saved = JSON.parse(storage?.getItem(pendingJoinKey) || 'null')
+    if (saved && Number.isFinite(saved.savedAt) && now >= saved.savedAt && now - saved.savedAt < pendingJoinMaxAge &&
+      parseJoinHash(`#join=${saved.tripId}.${saved.token}`)) return saved
+  } catch { /* corrupt entries expire too */ }
+  clearPendingInvite(storage)
+  return null
+}

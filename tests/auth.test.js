@@ -48,3 +48,11 @@ describe('Google-only auth', () => {
     expect(f.signOut).toHaveBeenCalledWith(client.auth)
   })
 })
+
+it.each(['auth/web-storage-unsupported', 'auth/disallowed-useragent'])('surfaces browser restriction %s for the login-page hint', async code => {
+  const { auth, f } = setup()
+  f.signInWithPopup.mockRejectedValue({ code })
+  await auth.signIn()
+  expect(auth.error.value).toBe(code); expect(auth.status.value).toBe('ready')
+  expect(f.signInWithRedirect).not.toHaveBeenCalled()
+})

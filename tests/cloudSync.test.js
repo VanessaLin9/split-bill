@@ -3,6 +3,8 @@ import { ref } from 'vue'
 import { defaultTrip, STORAGE_KEY } from '../src/lib/storage'
 import { tripToCloud, cloudToTrip } from '../src/lib/cloudTrip'
 import { planLogin, hasLocalContent } from '../src/lib/loginPlan'
+import { uploadDecisionKey } from '../src/lib/uploadDecision'
+import { pendingJoinKey, pendingJoinMaxAge } from '../src/lib/invite'
 import { useCloudSync } from '../src/composable/useCloudSync'
 const clone = value => JSON.parse(JSON.stringify(value))
 const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
@@ -12,8 +14,8 @@ function memory(initial = {}) {
   return { getItem: key => map.get(key) ?? null, setItem: vi.fn((key, value) => map.set(key, value)), removeItem: key => map.delete(key) }
 }
 let stop
-async function setup({ local = defaultTrip(), remote = [], hash = '', configured = true, pending, signedIn = true, listMetadata = {} } = {}) {
-  const storage = memory({ [STORAGE_KEY]: JSON.stringify(local) }), session = memory(pending ? { 'split-bill:pending-join': JSON.stringify(pending) } : {})
+async function setup({ local = defaultTrip(), remote = [], hash = '', configured = true, pending, signedIn = true, listMetadata = {}, storedStorage } = {}) {
+  const storage = storedStorage || memory({ [STORAGE_KEY]: JSON.stringify(local), ...(pending ? { [pendingJoinKey]: JSON.stringify({ savedAt: Date.now(), ...pending }) } : {}) })
   vi.stubGlobal('localStorage', storage); vi.stubGlobal('window', new EventTarget())
   vi.resetModules()
   const { useTrip } = await import('../src/composable/useTrip'), source = useTrip()
@@ -38,21 +40,26 @@ async function setup({ local = defaultTrip(), remote = [], hash = '', configured
     claimMember: vi.fn().mockResolvedValue(), unclaimMember: vi.fn().mockResolvedValue(),
     getTrip: vi.fn(async id => snapshots.get(id)?.trip || null),
     getInvite: vi.fn().mockResolvedValue({ tripName: 'Shared trip', role: 'viewer', revoked: false }),
-    joinTrip: vi.fn().mockResolvedValue(), leaveTrip: vi.fn().mockResolvedValue(), deleteTrip: vi.fn().mockResolvedValue(),
+    joinTrip: vi.fn(async (id, token, user) => {
+      if (snapshots.has(id)) return
+      const data = defaultTrip(); data.trip.id = id; data.trip.name = 'Shared trip'
+      const cloud = tripToCloud(data, user.uid)
+      snapshots.set(id, { ...cloud, data: cloudToTrip(cloud), people: [], metadata: {} })
+    }), leaveTrip: vi.fn().mockResolvedValue(), deleteTrip: vi.fn().mockResolvedValue(),
     loadTrip: vi.fn(async id => clone(snapshots.get(id))),
   }
   const history = { replaceState: vi.fn() }
-  const sync = useCloudSync(auth, source, { store, storage, session, location: { hash, pathname: '/split-bill/', search: '' }, history })
+  const sync = useCloudSync(auth, source, { store, storage, location: { hash, pathname: '/split-bill/', search: '' }, history })
   stop = sync.stop
   if (signedIn) auth.user.value = { uid: 'o', displayName: 'Owner' }
   await tick()
   const emit = (id, change = {}) => {
     const value = { ...clone(snapshots.get(id)), ...change }; snapshots.set(id, value); subscriptions.get(id)?.cb(value)
   }
-  return { sync, source, auth, store, storage, session, history, snapshots, subscriptions, emit, stops,
+  return { sync, source, auth, store, storage, history, snapshots, subscriptions, emit, stops,
     emitList: (value, metadata) => emitList(value, metadata), listError: value => listError(value) }
 }
-afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals() })
+afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('login planning and local isolation', () => {
   it('recognizes default names independent of order and all migration plans', () => {
@@ -62,8 +69,9 @@ describe('login planning and local isolation', () => {
     expect(planLogin({ local, cloudTrips: [] }).type).toBe('needs-upload-prompt')
     expect(planLogin({ local: defaultTrip(), cloudTrips: [] }).type).toBe('create-empty')
     const rows = [{ id: local.trip.id, ownerUid: 'o', updatedAt: '2025' }, { id: 'new', updatedAt: '2026' }]
-    expect(planLogin({ local, cloudTrips: rows, uid: 'o' })).toEqual({ type: 'conflict-prompt', id: local.trip.id, canOverwrite: true })
-    expect(planLogin({ local, cloudTrips: rows, uid: 'other' }).canOverwrite).toBe(false)
+    expect(planLogin({ local, cloudTrips: rows, uid: 'o' })).toEqual({ type: 'use-cloud', id: 'new' })
+    expect(planLogin({ local, cloudTrips: rows, uid: 'o', manual: true })).toEqual({ type: 'conflict-prompt', id: local.trip.id, canOverwrite: true })
+    expect(planLogin({ local, cloudTrips: rows, uid: 'other', manual: true }).canOverwrite).toBe(false)
     expect(planLogin({ local, cloudTrips: [rows[1]] }).type).toBe('new-upload-prompt')
     expect(planLogin({ local: defaultTrip(), cloudTrips: rows, lastSelected: local.trip.id }).id).toBe(local.trip.id)
   })
@@ -71,6 +79,7 @@ describe('login planning and local isolation', () => {
     const local = content(), remote = clone(local); remote.trip.name = 'Remote'
     const s = await setup({ local, remote: choice === 'upload' ? [] : [remote] })
     const original = s.storage.getItem(STORAGE_KEY)
+    if (['new', 'overwrite'].includes(choice)) await s.sync.uploadLocal()
     await s.sync.choose(choice)
     if (['upload', 'new', 'overwrite'].includes(choice)) await s.sync.choose('confirm-upload', 'TWD')
     await tick()
@@ -82,7 +91,7 @@ describe('login planning and local isolation', () => {
   })
   it('keeps local-only edits and uploads the current local version later', async () => {
     const s = await setup({ local: content() })
-    await s.sync.choose('later'); s.source.renameTrip('Latest local')
+    await s.sync.choose('later'); s.sync.useLocal(); s.source.renameTrip('Latest local')
     expect(JSON.parse(s.storage.getItem(STORAGE_KEY)).trip.name).toBe('Latest local')
     s.sync.retry(); expect(s.sync.status.value).toBe('local')
     await s.sync.uploadLocal()
@@ -111,6 +120,8 @@ describe('login planning and local isolation', () => {
     const snapshot = s.snapshots.get(local.trip.id); snapshot.trip.ownerUid = 'other'
     snapshot.trip.roles = { o: 'viewer' }; snapshot.trip.memberUids.push('other')
     s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.dialog.value).toBeNull()
+    await s.sync.uploadLocal()
     expect(s.sync.dialog.value.canOverwrite).toBe(false)
     await s.sync.choose('overwrite'); expect(s.store.saveChanges).not.toHaveBeenCalled()
   })
@@ -134,6 +145,7 @@ describe('upload currency confirmation', () => {
     const remote = type === 'conflict-prompt' ? clone(local) : content()
     const s = await setup({ local, remote: ['needs-upload-prompt', 'manual'].includes(type) ? [] : [remote] })
     const stored = s.storage.getItem(STORAGE_KEY), before = s.source.getLocalTrip()
+    if (type === 'conflict-prompt') await s.sync.uploadLocal()
     if (choice === 'manual') { await s.sync.choose('later'); await s.sync.uploadLocal() }
     else { expect(s.sync.dialog.value.type).toBe(type); await s.sync.choose(choice) }
     expect(s.sync.dialog.value.type).toBe('upload-currency')
@@ -258,13 +270,19 @@ describe('live subscriptions and queued edits', () => {
     expect(s.source.addMember('Yes')).toBe(true)
   })
   it.each(['membership', 'permission', 'deleted', 'list'])('falls back with a banner on %s', async kind => {
+    vi.useFakeTimers()
     const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
     if (kind === 'membership') s.emit(id, { trip: { ...s.snapshots.get(id).trip, memberUids: [] } })
-    if (kind === 'permission') s.subscriptions.get(id).err({ code: 'permission-denied' })
+    if (kind === 'permission') {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        s.subscriptions.get(id).err({ code: 'permission-denied' })
+        if (attempt < 3) await vi.advanceTimersByTimeAsync(1000)
+      }
+    }
     if (kind === 'deleted') s.subscriptions.get(id).cb(null)
     if (kind === 'list') s.emitList([])
     expect(s.sync.activeId.value).toBe(''); expect(s.sync.banner.value).toBeTruthy()
-    expect(s.sync.status.value).toBe('local'); expect(s.source.readOnly.value).toBe(false)
+    expect(s.sync.status.value).toBe('home'); expect(s.source.readOnly.value).toBe(true)
   })
   it('falls back to another trip, remembers selection and cleans listeners on switch/logout', async () => {
     const a = content(), b = content(), s = await setup({ remote: [a, b] })
@@ -353,52 +371,203 @@ describe('live subscriptions and queued edits', () => {
 
 describe('pending join and redirect recovery', () => {
   const token = 'a'.repeat(43), hash = `#join=shared.${token}`
-  it('explains missing configuration without initializing cloud', async () => {
+  it('explains missing configuration without initializing cloud and preserves the hash for external browsers', async () => {
     const s = await setup({ hash, configured: false, signedIn: false })
     expect(s.sync.join.value.state).toBe('unconfigured')
     expect(s.store.subscribeTrips).not.toHaveBeenCalled()
-    expect(s.history.replaceState).toHaveBeenCalledWith(null, '', '/split-bill/')
+    expect(s.history.replaceState).not.toHaveBeenCalled()
+    expect(JSON.parse(s.storage.getItem(pendingJoinKey))).toMatchObject({ tripId: 'shared', token, savedAt: expect.any(Number) })
   })
-  it('persists a logged-out invitation, skips upload prompt and joins after confirmation', async () => {
+  it('persists a logged-out invitation, skips upload prompt and automatically joins after login', async () => {
     const local = content(), s = await setup({ hash, local, signedIn: false })
     expect(s.sync.join.value.state).toBe('logged-out')
-    expect(JSON.parse(s.session.getItem('split-bill:pending-join'))).toEqual({ tripId: 'shared', token })
+    expect(JSON.parse(s.storage.getItem(pendingJoinKey))).toMatchObject({ tripId: 'shared', token, savedAt: expect.any(Number) })
+    expect(s.store.joinTrip).not.toHaveBeenCalled()
     s.auth.user.value = { uid: 'o' }; await tick()
-    expect(s.sync.join.value).toMatchObject({ state: 'confirm', tripName: 'Shared trip', role: 'viewer' })
     expect(s.sync.dialog.value).toBeNull(); expect(s.store.createTrip).not.toHaveBeenCalled()
-    await s.sync.confirmJoin(); await tick()
     expect(s.store.joinTrip).toHaveBeenCalledWith('shared', token, { uid: 'o' })
     expect(s.sync.activeId.value).toBe('shared'); expect(s.sync.join.value).toBeNull()
-    expect(s.session.getItem('split-bill:pending-join')).toBeNull()
+    expect(s.storage.getItem(pendingJoinKey)).toBeNull()
     expect(JSON.parse(s.storage.getItem(STORAGE_KEY))).toEqual(local)
   })
-  it('recovers the invitation from sessionStorage after redirect', async () => {
+  it('recovers the invitation from localStorage after redirect and directly joins a signed-in visitor', async () => {
     const s = await setup({ pending: { tripId: 'shared', token }, local: content() })
-    expect(s.sync.join.value.state).toBe('confirm'); expect(s.sync.dialog.value).toBeNull()
+    expect(s.store.joinTrip).toHaveBeenCalledOnce()
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.sync.dialog.value).toBeNull()
+    expect(s.sync.join.value).toBeNull()
   })
-  it.each([['cloud/link-expired', 'expired'], ['cloud/invalid-link', 'invalid'], ['permission-denied', 'denied'], ['unavailable', 'offline']])('shows %s correctly', async (code, state) => {
+  it.each([['cloud/link-expired', 'expired'], ['cloud/invalid-link', 'invalid'], ['permission-denied', 'denied'], ['unavailable', 'offline']])('shows %s correctly and retries without local fallback', async (code, state) => {
     const s = await setup({ hash, signedIn: false })
-    s.store.getInvite.mockRejectedValue({ code }); s.auth.user.value = { uid: 'o' }; await tick()
-    expect(s.sync.join.value.state).toBe(state); expect(s.store.joinTrip).not.toHaveBeenCalled()
+    s.store.joinTrip.mockRejectedValueOnce({ code }); s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.join.value.state).toBe(state)
+    expect(s.sync.status.value).toBe('home'); expect(s.source.readOnly.value).toBe(true)
+    expect(s.storage.getItem(pendingJoinKey)).toBeTruthy()
+    await s.sync.retryJoin(); await tick()
+    expect(s.store.joinTrip).toHaveBeenCalledTimes(2)
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.sync.join.value).toBeNull()
   })
-  it('handles expired pending links after login and an expiry during confirmation', async () => {
+  it('explicit cancellation clears pending and ignores late joins after cancel or logout', async () => {
     const s = await setup({ pending: { tripId: 'shared', token }, signedIn: false })
-    s.store.getInvite.mockRejectedValueOnce(new Error('cloud/link-expired'))
+    let finish
+    s.store.joinTrip.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     s.auth.user.value = { uid: 'o' }; await tick()
-    expect(s.sync.join.value.state).toBe('expired')
-    await s.sync.confirmJoin(); expect(s.store.joinTrip).not.toHaveBeenCalled()
-    await s.sync.retryJoin(); expect(s.sync.join.value.state).toBe('confirm')
-    s.store.joinTrip.mockRejectedValueOnce(new Error('cloud/link-expired'))
-    await s.sync.confirmJoin(); expect(s.sync.join.value.state).toBe('expired')
-    s.sync.closeJoin(); expect(s.sync.join.value).toBeNull()
-    expect(s.session.getItem('split-bill:pending-join')).toBeNull()
+    s.sync.useLocal(); finish(); await tick()
+    expect(s.sync.join.value).toBeNull(); expect(s.sync.activeId.value).toBe('')
+    expect(s.storage.getItem(pendingJoinKey)).toBeNull(); expect(s.sync.status.value).toBe('local')
+    s.sync.stop()
+    const other = await setup({ hash, signedIn: false })
+    other.store.joinTrip.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    other.auth.user.value = { uid: 'o' }; await tick(); other.auth.user.value = null
+    finish(); await tick()
+    expect(other.sync.activeId.value).toBe(''); expect(other.store.subscribeTrip).not.toHaveBeenCalled()
+    expect(other.sync.join.value.state).toBe('logged-out')
   })
-  it('opens an existing membership even with a revoked invite and ignores stale auth results', async () => {
+  it('calls idempotent join even if a cached list claims membership with a revoked invite', async () => {
     const data = content(); data.trip.id = 'shared'
-    const s = await setup({ hash, remote: [data], signedIn: false })
-    s.store.getInvite.mockReturnValue(new Promise(() => {}))
+    const s = await setup({ hash, remote: [data], signedIn: false, listMetadata: { fromCache: true } })
     s.auth.user.value = { uid: 'o' }; await tick()
-    expect(s.sync.activeId.value).toBe('shared'); expect(s.store.joinTrip).not.toHaveBeenCalled()
-    s.auth.user.value = null; expect(s.source.trip.value.id).not.toBe('shared')
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.store.joinTrip).toHaveBeenCalledOnce()
+    expect(s.store.getTrip).not.toHaveBeenCalled(); expect(s.store.getInvite).not.toHaveBeenCalled()
+  })
+  it('ignores expired persisted invites on a new page load', async () => {
+    const s = await setup({ pending: { tripId: 'shared', token, savedAt: Date.now() - pendingJoinMaxAge }, signedIn: false })
+    expect(s.sync.join.value).toBeNull(); expect(s.storage.getItem(pendingJoinKey)).toBeNull()
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.store.joinTrip).not.toHaveBeenCalled()
+  })
+  it('waits through stale snapshots after join and opens only when the server confirms membership (R2)', async () => {
+    const s = await setup({ hash, signedIn: false })
+    s.store.subscribeTrip.mockImplementation((id, cb, err) => { s.subscriptions.set(id, { cb, err }); return vi.fn() })
+    s.auth.user.value = { uid: 'o' }; await tick()
+    const correct = clone(s.snapshots.get('shared'))
+    s.emit('shared', { trip: { ...correct.trip, memberUids: ['other'] }, metadata: { fromCache: true } })
+    expect(s.sync.activeId.value).toBe('shared'); expect(s.sync.busy.value).toBe(true)
+    expect(s.sync.join.value.state).toBe('joining'); expect(s.sync.banner.value).toBe('')
+    s.emit('shared', correct)
+    expect(s.sync.join.value).toBeNull(); expect(s.sync.status.value).toBe('synced')
+  })
+  it('retries permission-denied after join three times, then shows denied with a working retry', async () => {
+    vi.useFakeTimers()
+    const s = await setup({ hash, signedIn: false })
+    s.store.subscribeTrip.mockImplementation((id, cb, err) => { s.subscriptions.set(id, { cb, err }); return vi.fn() })
+    s.auth.user.value = { uid: 'o' }; await tick()
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const listener = s.subscriptions.get('shared')
+      listener.err({ code: 'permission-denied' }); listener.err({ code: 'permission-denied' })
+      if (attempt < 3) { expect(s.sync.busy.value).toBe(true); await vi.advanceTimersByTimeAsync(1000) }
+    }
+    expect(s.store.subscribeTrip).toHaveBeenCalledTimes(4)
+    expect(s.sync.join.value.state).toBe('denied'); expect(s.sync.status.value).toBe('home')
+    expect(s.sync.banner.value).toBe('')
+    await s.sync.retryJoin(); await tick()
+    expect(s.store.joinTrip).toHaveBeenCalledTimes(2)
+    s.emit('shared'); expect(s.sync.join.value).toBeNull(); expect(s.sync.activeId.value).toBe('shared')
+  })
+  it('automatically recovers from a transient post-join permission error', async () => {
+    vi.useFakeTimers()
+    const s = await setup({ hash, signedIn: false })
+    s.store.subscribeTrip.mockImplementationOnce((id, cb, err) => { s.subscriptions.set(id, { cb, err }); return vi.fn() })
+    s.auth.user.value = { uid: 'o' }; await tick()
+    s.subscriptions.get('shared').err({ code: 'permission-denied' })
+    expect(s.sync.join.value.state).toBe('joining')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(s.store.subscribeTrip).toHaveBeenCalledTimes(2)
+    expect(s.sync.join.value).toBeNull(); expect(s.sync.activeId.value).toBe('shared')
+    expect(s.sync.status.value).toBe('synced'); expect(s.sync.banner.value).toBe('')
+  })
+  it('keeps malformed invite links on the invite error page until explicit cancellation', async () => {
+    const s = await setup({ hash: '#join=bad', signedIn: false })
+    expect(s.sync.join.value.state).toBe('invalid')
+    s.auth.user.value = { uid: 'o' }; await tick()
+    expect(s.sync.join.value.state).toBe('invalid'); expect(s.store.createTrip).not.toHaveBeenCalled()
+    s.sync.useLocal(); expect(s.sync.join.value).toBeNull()
+  })
+  it('surfaces an offline opening failure as an invite error even after joinTrip succeeds', async () => {
+    const s = await setup({ hash, signedIn: false })
+    s.store.subscribeTrip.mockImplementation((id, cb, err) => { s.subscriptions.set(id, { cb, err }); return vi.fn() })
+    s.auth.user.value = { uid: 'o' }; await tick()
+    s.subscriptions.get('shared').err({ code: 'unavailable' })
+    expect(s.sync.join.value.state).toBe('offline'); expect(s.sync.status.value).toBe('home')
+  })
+})
+
+describe('cloud cache entry and removal regressions', () => {
+  it('waits for a server list instead of selecting a stale non-empty cache (R1)', async () => {
+    vi.useFakeTimers()
+    const a = content(), b = content(), s = await setup({ remote: [a, b], listMetadata: { fromCache: true } })
+    expect(s.sync.activeId.value).toBe(''); expect(s.store.subscribeTrip).not.toHaveBeenCalled()
+    s.emitList([{ id: b.trip.id, ...s.snapshots.get(b.trip.id).trip }], { fromCache: false }); await tick()
+    expect(s.sync.activeId.value).toBe(b.trip.id)
+    s.subscriptions.get(b.trip.id).cb(null); await tick()
+    expect(s.sync.status.value).toBe('home'); expect(s.sync.banner.value).toBe('tripDeleted')
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(s.sync.activeId.value).toBe(''); expect(s.sync.status.value).toBe('home')
+  })
+  it('uses a non-empty cache after eight seconds, then denied retries lead to cloud home', async () => {
+    vi.useFakeTimers()
+    const remote = content(), s = await setup({ remote: [remote], listMetadata: { fromCache: true } }), id = remote.trip.id
+    await vi.advanceTimersByTimeAsync(7999); expect(s.sync.activeId.value).toBe('')
+    await vi.advanceTimersByTimeAsync(1); expect(s.sync.activeId.value).toBe(id)
+    for (let attempt = 0; attempt < 4; attempt++) {
+      s.subscriptions.get(id).err({ code: 'permission-denied' })
+      if (attempt < 3) await vi.advanceTimersByTimeAsync(1000)
+    }
+    expect(s.sync.activeId.value).toBe(''); expect(s.sync.status.value).toBe('home')
+    expect(s.sync.banner.value).toBe('tripRemoved'); expect(s.source.readOnly.value).toBe(true)
+  })
+  it('allows cached trips immediately offline', async () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    const remote = content(), s = await setup({ remote: [remote], listMetadata: { fromCache: true } })
+    expect(s.sync.activeId.value).toBe(remote.trip.id)
+  })
+  it('ignores cached removal generally and keeps listening for the server (R2)', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    const correct = clone(s.snapshots.get(id))
+    s.emit(id, { trip: { ...correct.trip, memberUids: [] }, metadata: { fromCache: true } })
+    expect(s.sync.activeId.value).toBe(id); expect(s.sync.busy.value).toBe(true); expect(s.sync.banner.value).toBe('')
+    s.emit(id, correct)
+    expect(s.sync.status.value).toBe('synced'); expect(s.sync.busy.value).toBe(false)
+  })
+  it('opens another cloud trip after server-confirmed removal', async () => {
+    const a = content(), b = content(), s = await setup({ remote: [a, b] })
+    await s.sync.selectTrip(a.trip.id); await tick()
+    s.emit(a.trip.id, { trip: { ...s.snapshots.get(a.trip.id).trip, memberUids: [] } }); await tick()
+    expect(s.sync.activeId.value).toBe(b.trip.id); expect(s.sync.status.value).toBe('synced')
+    expect(s.sync.banner.value).toBe('tripRemoved')
+  })
+  it('cancels list and permission retry timers on explicit local choice and stop', async () => {
+    vi.useFakeTimers()
+    const data = content(), s = await setup({ remote: [data], listMetadata: { fromCache: true } })
+    s.sync.useLocal(); await vi.advanceTimersByTimeAsync(8000)
+    expect(s.sync.status.value).toBe('local'); expect(s.store.subscribeTrip).not.toHaveBeenCalled()
+    await s.sync.selectTrip(data.trip.id); await tick()
+    s.subscriptions.get(data.trip.id).err({ code: 'permission-denied' }); s.sync.stop()
+    await vi.advanceTimersByTimeAsync(3000); expect(s.store.subscribeTrip).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('one-time local upload choice', () => {
+  it.each(['uploaded', 'skipped', 'later'])('persists %s per uid and never asks again after refresh', async choice => {
+    const local = content(), remote = content(), s = await setup({ local, remote: choice === 'skipped' ? [remote] : [] })
+    if (choice === 'uploaded') { await s.sync.choose('upload'); await s.sync.choose('confirm-upload', 'TWD') }
+    else await s.sync.choose(choice === 'skipped' ? 'skip' : 'later')
+    await tick()
+    expect(JSON.parse(s.storage.getItem(uploadDecisionKey('o')))).toMatchObject({ choice, localTripId: local.trip.id, decidedAt: expect.any(Number) })
+    s.sync.stop()
+    const refreshed = await setup({ storedStorage: s.storage, local, remote: [remote] })
+    expect(refreshed.sync.dialog.value).toBeNull(); expect(refreshed.sync.activeId.value).toBe(remote.trip.id)
+    refreshed.auth.user.value = { uid: 'other' }; await tick()
+    expect(refreshed.sync.dialog.value.type).toBe('new-upload-prompt')
+  })
+  it('suppresses default data, same-id trips and invitations while keeping manual upload available', async () => {
+    const local = content(), s = await setup({ local, remote: [local] })
+    expect(s.sync.dialog.value).toBeNull()
+    await s.sync.uploadLocal(); expect(s.sync.dialog.value.type).toBe('conflict-prompt')
+    await s.sync.choose('new'); expect(s.sync.dialog.value.type).toBe('upload-currency')
+    await s.sync.choose('confirm-upload', 'TWD'); await tick()
+    expect(s.store.createTrip).toHaveBeenCalledOnce()
+    expect(s.storage.getItem(STORAGE_KEY)).toBe(JSON.stringify(local))
+    expect(planLogin({ local: defaultTrip(), cloudTrips: [{ id: 'cloud' }] }).type).toBe('use-cloud')
+    expect(planLogin({ local, cloudTrips: [{ id: 'cloud' }], invite: true }).type).toBe('use-cloud')
   })
 })
