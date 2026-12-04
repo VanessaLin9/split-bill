@@ -703,3 +703,42 @@ describe('self deletion and removal routing', () => {
     expect(s.onTripDeleted).not.toHaveBeenCalled()
   })
 })
+
+describe('cloud trip creation limits at every action', () => {
+  const owned = count => Array.from({ length:count }, () => content())
+  it.each([10, 12])('blocks new cloud trips and local uploads before store writes at %s owned trips', async count => {
+    const s = await setup({ local:content(), remote:owned(count) })
+    await s.sync.choose('skip')
+    await s.sync.newTrip()
+    expect(s.sync.error.value).toBe('cloud/trip-limit')
+    expect(s.store.createTrip).not.toHaveBeenCalled()
+    await s.sync.uploadLocal()
+    expect(s.sync.dialog.value).toBeNull()
+    expect(s.store.createTrip).not.toHaveBeenCalled()
+  })
+  it('allows overwriting an existing owned trip while at the limit', async () => {
+    const remote = owned(10), s = await setup({ local:remote[0], remote })
+    await s.sync.uploadLocal(); await s.sync.choose('overwrite')
+    await s.sync.choose('confirm-upload', 'TWD'); await tick()
+    expect(s.store.saveChanges).toHaveBeenCalled()
+    expect(s.store.createTrip).not.toHaveBeenCalled()
+  })
+  it('allows new trips for admin and ignores joined trips in the action precheck', async () => {
+    const s = await setup({ local:content(), remote:owned(10) })
+    await s.sync.choose('skip')
+    s.auth.user.value = { uid:'o', email:'vanessa7591@gmail.com', emailVerified:true }; await tick()
+    await s.sync.newTrip(); expect(s.store.createTrip).toHaveBeenCalledOnce()
+    s.store.createTrip.mockClear()
+    s.emitList(Array.from({length:20}, (_, i) => ({id:`shared-${i}`, ownerUid:'friend'})))
+    s.auth.user.value.emailVerified = false
+    await s.sync.newTrip(); expect(s.store.createTrip).toHaveBeenCalledOnce()
+  })
+  it('keeps the current trip selected and shows the same limit error when server rules deny creation', async () => {
+    const s = await setup({ remote:[content()] }), id = s.sync.activeId.value
+    s.store.createTrip.mockRejectedValue({code:'permission-denied'})
+    await s.sync.newTrip()
+    expect(s.sync.error.value).toBe('cloud/trip-limit')
+    expect(s.sync.activeId.value).toBe(id)
+    expect(s.sync.busy.value).toBe(false)
+  })
+})

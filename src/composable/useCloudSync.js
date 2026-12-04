@@ -6,6 +6,9 @@ import { roleOf, sameValue } from '../lib/cloudTrip'
 import { planLogin } from '../lib/loginPlan'
 import { resolveUploadCurrency } from '../lib/uploadCurrency'
 import { capturePendingInvite, clearPendingInvite } from '../lib/invite'
+import { countOwnedCloudTrips, tripLimitReached, tripLimitError } from '../lib/tripQuota'
+import { isAdminUser } from '../config/admin'
+import { MAX_OWNED_CLOUD_TRIPS } from '../config/limits'
 import { readUploadDecision, saveUploadDecision } from '../lib/uploadDecision'
 
 const clone = value => JSON.parse(JSON.stringify(value))
@@ -15,7 +18,7 @@ const editableMember = member => member && Object.fromEntries(Object.entries(mem
 
 export function useCloudSync(auth, source, { store = lazyCloudStore, storage = globalThis.localStorage,
   location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user), pending: capturedPending, access, onTripDeleted = () => {} } = {}) {
-  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId, removedTrip } = state
+  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId, removedTrip, quotaCount } = state
   let user, epoch = 0, selection = 0, stopList, stopTrip, baseline, snapshot, listenerError = false, initialized = false, listFailed = false
   const overlays = new Map()
   let revision = 0, joinGeneration = 0
@@ -24,7 +27,10 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   let openingInvite = null
   if (pending) join.value = { state: auth.configured ? 'logged-out' : 'unconfigured', ...pending }
   else if (location?.hash?.startsWith('#join=')) join.value = { state: 'invalid' }
-  function fail(cause) { error.value = cause.code || cause.message || String(cause); status.value = 'error' }
+  function fail(cause) {
+    if (cause.count !== undefined) quotaCount.value = cause.count
+    error.value = cause.code || cause.message || String(cause); status.value = 'error'
+  }
   function metaStatus(meta = {}) {
     if (status.value === 'error' && error.value) return
     status.value = meta.fromCache && (globalThis.navigator?.onLine === false || listenerError) ? 'offline' :
@@ -167,11 +173,23 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     const value = clone(data), token = epoch, account = user
     if (asNew) { value.trip.id = makeId(); value.trip.createdAt = new Date().toISOString() }
     value.trip.updatedAt = new Date().toISOString()
-    // A new trip can be opened from its optimistic cache snapshot while commit is pending offline.
     if (!trips.value.some(row => row.id === value.trip.id)) {
-      const saving = store.createTrip(value, account)
-      void saving.catch(cause => { if (token === epoch) fail(cause) })
-      await selectTrip(value.trip.id)
+      const count = countOwnedCloudTrips(trips.value, account.uid)
+      if (tripLimitReached(count, account)) { fail(tripLimitError(count)); return false }
+      busy.value = true; error.value = ''
+      try {
+        await store.createTrip(value, account)
+        if (token !== epoch) return false
+        busy.value = false
+        await selectTrip(value.trip.id)
+      } catch (cause) {
+        if (token === epoch) {
+          busy.value = false
+          fail(!isAdminUser(account) && ['permission-denied', 'firestore/permission-denied'].includes(cause.code)
+            ? tripLimitError(Math.max(count, MAX_OWNED_CLOUD_TRIPS)) : cause)
+        }
+        return false
+      }
     } else {
       const existing = trips.value.find(row => row.id === value.trip.id)
       if (existing.ownerUid !== account.uid) { fail(new Error('cloud/read-only')); return }
@@ -186,6 +204,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   }
   function promptUpload(asNew, previousPlan = null) {
     if (!user || busy.value) return
+    const data = source.getLocalTrip(), count = countOwnedCloudTrips(trips.value, user.uid)
+    if ((asNew || !trips.value.some(row => row.id === data.trip.id)) && tripLimitReached(count, user)) { fail(tripLimitError(count)); return }
     dialog.value = { type: 'upload-currency', data: source.getLocalTrip(), asNew, previousPlan }
   }
   async function choose(choice, currency) {
@@ -249,7 +269,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     const token = ++epoch, skipMigration = !!pending || !!join.value
     clearTimeout(listTimer); listTimer = undefined; ++joinGeneration; openingInvite = null
     stopList?.(); departure = null; removedTrip.value = null; lastKnownTrip = null
-    local(); user = account; trips.value = []; dialog.value = null; error.value = ''; initialized = false; listFailed = false
+    local(); user = account; trips.value = []; quotaCount.value = 0; dialog.value = null; error.value = ''; initialized = false; listFailed = false
     if (!account || !auth.configured) { if (pending) void prepareJoin(token); else if (join.value?.state !== 'invalid') join.value = null; return }
     status.value = 'loading'; source.setReadOnly(true)
     void store.ensureUserDoc(account).catch(cause => { if (token === epoch && !access?.markDenied(cause)) fail(cause) })
@@ -270,6 +290,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     stopList = store.subscribeTrips(account.uid, (rows, metadata = {}) => {
       if (token !== epoch) return
       trips.value = rows
+      const count = countOwnedCloudTrips(rows, account.uid)
+      quotaCount.value = error.value === 'cloud/trip-limit' ? Math.max(quotaCount.value, count) : count
       if (!skipMigration && activeId.value && !metadata.fromCache && !rows.some(row => row.id === activeId.value) && snapshot) { fallback('tripUnavailable'); return }
       if (initialized) return
       if (skipMigration) { initialized = true; return }

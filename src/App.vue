@@ -8,10 +8,10 @@
 
     <AccessAdmin v-if="adminOpen && isAdmin" :rows="accessRows" :loading="adminLoading" :error="adminError" :busy="adminBusy" :t="t" @close="adminOpen = false" @decide="accessAdmin.decide" @retry="accessAdmin.retry" />
     <AccessBanner v-if="user && !accessBlocked && ['none', 'pending', 'error'].includes(accessStatus)" :status="accessStatus" :busy="accessBusy" :error="accessError" :t="t" @apply="access.request" @retry="access.retry" />
-    <SyncDialog :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
+    <SyncDialog :quota-message="quotaMessage" :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
     <ToastHost :toasts="toasts" :t="t" @dismiss="toast.dismiss" />
-    <RemovedTripPage v-if="removedTrip" :removed="removedTrip" :trips="cloudTrips.filter(trip => trip.id !== removedTrip.id)" :local-trip="tripSource.getLocalTrip().trip" :busy="syncBusy" :error="syncError" :t="t" @select="sync.selectTrip" @local="chooseLocal" @new="sync.newTrip" @home="sync.goHome" @sign-out="auth.signOut" />
-    <EntryPage v-else-if="entryPage" :mode="entryPage" :join="join" :access-status="accessStatus" :access-error="accessError" :is-admin="isAdmin" :pending-count="pendingCount" :busy="authBusy || syncBusy || accessBusy" :error="authError || syncError" :banner="banner" :t="t"
+    <RemovedTripPage :quota-message="quotaMessage" v-if="removedTrip" :removed="removedTrip" :trips="cloudTrips.filter(trip => trip.id !== removedTrip.id)" :local-trip="tripSource.getLocalTrip().trip" :busy="syncBusy" :error="syncError" :t="t" @select="sync.selectTrip" @local="chooseLocal" @new="sync.newTrip" @home="sync.goHome" @sign-out="auth.signOut" />
+    <EntryPage :quota-message="quotaMessage" v-else-if="entryPage" :mode="entryPage" :join="join" :access-status="accessStatus" :access-error="accessError" :is-admin="isAdmin" :pending-count="pendingCount" :busy="authBusy || syncBusy || accessBusy" :error="authError || syncError" :banner="banner" :t="t"
       @apply="access.request" @retry-access="access.retry" @admin="adminOpen = true" @sign-in="signIn" @sign-out="auth.signOut" @local="chooseLocal" @retry-join="sync.retryJoin" @new="sync.newTrip" @retry="sync.retry" />
     <template v-else>
     <!-- 桌面版 Header -->
@@ -66,13 +66,13 @@
       </div>
     </header>
 
-    <MobileHeader v-else :is-admin="isAdmin" :pending-count="pendingCount" :cloud-blocked="accessBlocked" @admin="adminOpen = true" @access="entry.openCloud" :configured="auth.configured" :user="user" :auth-busy="authBusy"
+    <MobileHeader v-else :quota-message="quotaMessage" :is-admin="isAdmin" :pending-count="pendingCount" :cloud-blocked="accessBlocked" @admin="adminOpen = true" @access="entry.openCloud" :configured="auth.configured" :user="user" :auth-busy="authBusy"
       :name="trip.name" :active-id="activeId" :status="syncStatus" :role="role" :read-only="readOnly"
       :trips="cloudTrips" :busy="syncBusy || !!syncDialog" :language="language" :t="t"
       @sign-in="entry.showLogin" @sign-out="auth.signOut" @language="toggleLanguage"
       @select="sync.selectTrip" @new="sync.newTrip" @upload="sync.uploadLocal" @rename="renameTrip"
       @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @restore="requestClearData" />
-    <TripSwitcher v-if="isDesktop && cloudUser" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
+    <TripSwitcher :quota-message="quotaMessage" v-if="isDesktop && cloudUser" :read-only="readOnly" :trips="cloudTrips" :role="role" :active-id="activeId" :name="trip.name" :status="syncStatus" :busy="syncBusy || !!syncDialog" :error="syncError" :t="t" @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal" />
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" :error="syncError" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
@@ -278,6 +278,7 @@
 </template>
 
 <script setup>
+import { countOwnedCloudTrips, tripLimitReached, tripLimitMessage } from './lib/tripQuota'
 import { defineAsyncComponent } from 'vue'
 import AccessBanner from './components/AccessBanner.vue'
 import { useAccess } from './composable/useAccess'
@@ -338,7 +339,12 @@ watch(isAdmin, value => { if (!value) adminOpen.value = false })
 const toast = useToast()
 const { toasts } = toast
 const sync = useCloudSession(auth, tripSource, { access, onTripDeleted: name => toast.show('tripDeletedToast', { name }) })
-const { role, people, myClaimId, banner, join, removedTrip, trips: cloudTrips, activeId, status: syncStatus, error: syncError, dialog: syncDialog, busy: syncBusy } = sync
+const { role, people, myClaimId, banner, join, removedTrip, trips: cloudTrips, activeId, status: syncStatus, error: rawSyncError, quotaCount, dialog: syncDialog, busy: syncBusy } = sync
+const quotaMessage = computed(() => {
+  const count = Math.max(quotaCount.value, countOwnedCloudTrips(cloudTrips.value, user.value?.uid))
+  return tripLimitReached(count, user.value) ? tripLimitMessage(t, count) : ''
+})
+const syncError = computed(() => rawSyncError.value === 'cloud/trip-limit' ? quotaMessage.value : rawSyncError.value)
 const entry = useEntryMode(auth)
 const authBusy = computed(() => authStatus.value === 'loading' && !entry.timedOut.value)
 const entryPage = computed(() => {

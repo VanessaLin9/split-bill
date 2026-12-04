@@ -18,6 +18,15 @@ const admin = env.authenticatedContext('admin', { email:'vanessa7591@gmail.com',
 const anon = env.unauthenticatedContext().firestore()
 const T = 't1', TOKEN = 'tok_'.padEnd(30,'a'), VTOKEN = 'vtok_'.padEnd(30,'b'), BAD = 'zzz_'.padEnd(30,'z')
 const tripData = uid => ({ ownerUid: uid, memberUids: [uid], name: 'x', schemaVersion: 3 })
+const createWithQuota = async (ctx, uid, id, data = tripData(uid)) => {
+  const b = writeBatch(ctx)
+  b.set(doc(ctx, 'trips', id), data)
+  if (!stage1) {
+    const quota = await getDoc(doc(ctx, 'tripQuota', uid))
+    b.set(doc(ctx, 'tripQuota', uid), { count: (quota.data()?.count || 0) + 1, lastCreatedTripId: id })
+  }
+  return b.commit()
+}
 // Joining = one batch: joins/{uid} + people/{uid} + trip update
 const join = (ctx, uid, token, role, tripId = T) => {
   const b = writeBatch(ctx)
@@ -156,13 +165,14 @@ await t('access: suspension isolates one shared member and restore returns acces
 
 await t('owner creates trip + people + subdocs in one batch', async () => {
   const b = writeBatch(alice); b.set(doc(alice,'trips',T), tripData('alice'))
+  if (!stage1) b.set(doc(alice,'tripQuota','alice'), { count:1, lastCreatedTripId:T })
   b.set(doc(alice,'trips',T,'people','alice'), { displayName:'A', photoURL:'', joinedAt:'n' })
   for (let i=0;i<20;i++) b.set(doc(alice,'trips',T,'members','m'+i), {name:'n'+i, order:i})
   for (let i=0;i<300;i++) b.set(doc(alice,'trips',T,'expenses','e'+i), {amount:i})
   await assertSucceeds(b.commit())
 })
 await t('Phase 2 style trip (no roles) is readable/writable by owner only', async () => {
-  await assertSucceeds(setDoc(doc(alice,'trips','old'), { ownerUid:'alice', memberUids:['alice'], name:'old' }))
+  await assertSucceeds(createWithQuota(alice, 'alice', 'old', { ownerUid:'alice', memberUids:['alice'], name:'old' }))
   await assertSucceeds(setDoc(doc(alice,'trips','old','expenses','e'), {a:1}))
   await assertSucceeds(updateDoc(doc(alice,'trips','old'), {name:'old2'}))
   await assertFails(getDoc(doc(bob,'trips','old')))
@@ -173,7 +183,7 @@ await t('trip create must be self-owned with only self as member', async () => {
   await assertFails(setDoc(doc(bob,'trips','c2'), { ownerUid:'bob', memberUids:['bob','alice'], roles:{} }))
   await assertFails(setDoc(doc(bob,'trips','c3'), { ownerUid:'bob', memberUids:['bob'], roles:{bob:'owner'} }))
   await assertFails(setDoc(doc(bob,'trips','c4'), { ownerUid:'bob', memberUids:['bob'], roles:{alice:'editor'} }))
-  await assertSucceeds(setDoc(doc(bob,'trips','c5'), tripData('bob')))
+  await assertSucceeds(createWithQuota(bob, 'bob', 'c5'))
 })
 await t('only owner creates/lists invites; others cannot', async () => {
   await assertSucceeds(setDoc(doc(alice,'trips',T,'invites',TOKEN), { role:'editor', revoked:false, tripName:'x', createdAt:'n', createdBy:'alice' }))
@@ -431,7 +441,73 @@ await t('delete: non-owner cannot delete trip or subdocs of others; owner delete
   for (const n of ['members','people','joins','invites','claims']) refs.push(...(await getDocs(collection(alice,'trips',T,n))).docs.map(d=>d.ref))
   for (let i=0;i<refs.length;i+=499) { const b = writeBatch(alice); refs.slice(i,i+499).forEach(r=>b.delete(r)); await assertSucceeds(b.commit()) }
   await assertFails(deleteDoc(doc(bob,'trips',T)))
-  await assertSucceeds(deleteDoc(doc(alice,'trips',T)))
+  const last = writeBatch(alice); last.delete(doc(alice,'trips',T))
+  if (!stage1) last.set(doc(alice,'tripQuota','alice'), { count:1, lastDeletedTripId:T })
+  await assertSucceeds(last.commit())
   await assertFails(getDoc(doc(carol,'trips',T,'members','m0')))
 })
+if (!stage1) {
+  const quotaUser = db('quota-user'), uid = 'quota-user'
+  const quotaRef = doc(quotaUser, 'tripQuota', uid)
+  await env.withSecurityRulesDisabled(async context => {
+    const seed = context.firestore()
+    await setDoc(doc(seed, 'access', uid), { status:'approved' })
+    await setDoc(doc(seed, 'tripQuota', uid), { count:8 })
+    for (let i = 0; i < 8; i++) await setDoc(doc(seed, 'trips', `quota-${i}`), tripData(uid))
+  })
+  const create = (id, count, extra = []) => {
+    const b = writeBatch(quotaUser)
+    b.set(doc(quotaUser, 'trips', id), tripData(uid))
+    for (const other of extra) b.set(doc(quotaUser, 'trips', other), tripData(uid))
+    b.set(quotaRef, { count, lastCreatedTripId:id })
+    return b.commit()
+  }
+  await t('quota: creating without bump, bump by 2, or multiple trips for one bump is denied', async () => {
+    await assertFails(setDoc(doc(quotaUser, 'trips', 'quota-no-bump'), tripData(uid)))
+    await assertFails(create('quota-bump-two', 10))
+    await assertFails(create('quota-multi', 9, ['quota-extra']))
+    assert.equal((await getDoc(quotaRef)).data().count, 8)
+    await assertSucceeds(create('quota-8', 9))
+  })
+  await t('quota: 10th succeeds, 11th denied, no quota increment on rejected creation', async () => {
+    await assertSucceeds(create('quota-9', 10))
+    await assertFails(create('quota-10', 11))
+    assert.equal((await getDoc(quotaRef)).data().count, 10)
+  })
+  await t('quota: lowering alone, forged deletion, negative/fractional/extra keys, foreign quota writes denied', async () => {
+    await assertFails(setDoc(quotaRef, { count:9 }))
+    await assertFails(setDoc(quotaRef, { count:9, lastDeletedTripId:'quota-0' }))
+    for (const data of [{count:-1}, {count:10.5}, {count:10, extra:true}]) await assertFails(setDoc(quotaRef, data))
+    await assertFails(setDoc(doc(alice, 'tripQuota', uid), {count:11}))
+    await assertFails(setDoc(doc(quotaUser, 'tripQuota', 'alice'), {count:11}))
+    await assertFails(getDoc(doc(alice, 'tripQuota', uid)))
+    await assertFails(deleteDoc(quotaRef))
+    const foreign = writeBatch(quotaUser)
+    foreign.delete(doc(quotaUser, 'trips', 'old'))
+    foreign.set(quotaRef, {count:9, lastDeletedTripId:'old'})
+    await assertFails(foreign.commit())
+  })
+  await t('quota: an account at 10 can still join someone else through an invite', async () => {
+    const token = 'quota_invite_'.padEnd(30, 'q')
+    await assertSucceeds(setDoc(doc(alice, 'trips', 'old', 'invites', token), {role:'viewer', revoked:false, createdBy:'alice'}))
+    await assertSucceeds(join(quotaUser, uid, token, 'viewer', 'old'))
+    assert.equal((await getDoc(quotaRef)).data().count, 10)
+  })
+  await t('quota: delete requires matching decrement, then a new trip can be created', async () => {
+    await assertFails(deleteDoc(doc(quotaUser, 'trips', 'quota-9')))
+    const wrong = writeBatch(quotaUser)
+    wrong.delete(doc(quotaUser, 'trips', 'quota-9'))
+    wrong.set(quotaRef, {count:9, lastDeletedTripId:'quota-0'})
+    await assertFails(wrong.commit())
+    const b = writeBatch(quotaUser)
+    b.delete(doc(quotaUser, 'trips', 'quota-9'))
+    b.set(quotaRef, {count:9, lastDeletedTripId:'quota-9'})
+    await assertSucceeds(b.commit())
+    await assertSucceeds(create('quota-replacement', 10))
+  })
+  await t('quota: verified admin can create beyond 10 without any quota doc', async () => {
+    for (let i = 0; i < 12; i++) await assertSucceeds(setDoc(doc(admin, 'trips', `admin-unlimited-${i}`), tripData('admin')))
+    await assertSucceeds(deleteDoc(doc(admin, 'trips', 'admin-unlimited-0')))
+  })
+}
 console.log(pass, 'passed'); await env.cleanup()

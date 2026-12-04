@@ -1,6 +1,9 @@
 import { getFirebase } from './firebase'
 import { cloudToTrip, tripToCloud, roleOf, tripFields, sameValue } from './cloudTrip'
 import { makeToken } from './invite'
+import { isAdminUser } from '../config/admin'
+import { MAX_OWNED_CLOUD_TRIPS } from '../config/limits'
+import { countOwnedCloudTrips, tripLimitReached, tripLimitError } from './tripQuota'
 
 const equal = sameValue
 const now = () => new Date().toISOString()
@@ -76,11 +79,49 @@ export function createCloudStore(getClient = getFirebase) {
     if (!trip.exists()) throw new Error('cloud/trip-not-found')
     return { id, trip: trip.data(), members: rows(members), expenses: rows(expenses), data: cloudToTrip({ id, trip: trip.data(), members: rows(members), expenses: rows(expenses) }) }
   }
+  // Query the server's membership list (same index as subscribeTrips), then count only owned trips.
+  // A transaction prevents a legacy backfill from overwriting a concurrent increment/decrement.
+  async function getTripQuota(user) {
+    if (isAdminUser(user)) return 0
+    const { db, firestore: f } = await client()
+    const trips = await f.getDocsFromServer(f.query(f.collection(db, 'trips'), f.where('memberUids', 'array-contains', user.uid)))
+    const actual = countOwnedCloudTrips(trips.docs.map(row => row.data()), user.uid)
+    const ref = f.doc(db, 'tripQuota', user.uid)
+    return f.runTransaction(db, async tx => {
+      const quota = await tx.get(ref), stored = quota.exists() ? quota.data().count : 0
+      const count = Math.max(stored, actual)
+      if (count > stored) tx.set(ref, { count })
+      return count
+    })
+  }
   async function createTrip(data, user) {
+    const count = await getTripQuota(user)
+    if (tripLimitReached(count, user)) throw tripLimitError(count)
     const { db, firestore: f } = await client(), cloud = tripToCloud(data, user.uid), parent = f.doc(db, 'trips', cloud.id)
     const ops = [['set', parent, cloud.trip], ['set', f.doc(parent, 'people', user.uid), person(user)]]
     for (const name of ['members', 'expenses']) for (const row of cloud[name]) ops.push(['set', f.doc(parent, name, row.id), row.data, ...(name === 'members' ? [{ merge: true }] : [])])
-    return commit(f, db, ops)
+    try {
+      // Reserve one write for quota; retries recheck the latest count across tabs/devices.
+      await f.runTransaction(db, async tx => {
+        const existing = await tx.get(parent)
+        if (existing.exists()) throw new Error('cloud/trip-already-exists')
+        if (!isAdminUser(user)) {
+          const ref = f.doc(db, 'tripQuota', user.uid), quota = await tx.get(ref)
+          const current = quota.exists() ? quota.data().count : 0
+          if (tripLimitReached(current, user)) throw tripLimitError(current)
+          tx.set(ref, { count: current + 1, lastCreatedTripId: cloud.id })
+        }
+        for (const [method, ref, ...args] of ops.slice(0, 499)) tx[method](ref, ...args)
+      })
+    } catch (error) {
+      if (!isAdminUser(user) && ['permission-denied', 'firestore/permission-denied'].includes(error.code)) {
+        // A concurrent creation may reach the server before this client's list catches up.
+        throw tripLimitError(Math.max(count, MAX_OWNED_CLOUD_TRIPS))
+      }
+      throw error
+    }
+    // The parent must be acknowledged before later chunks can reference it in rules.
+    return commit(f, db, ops.slice(499))
   }
   async function saveChanges(previous, data, role, user) {
     if (!['owner', 'editor'].includes(role)) throw new Error('cloud/read-only')
@@ -204,15 +245,28 @@ export function createCloudStore(getClient = getFirebase) {
   async function deleteTrip(id) {
     const { db, auth, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
     // Editors are allowed to delete rows, so verify ownership BEFORE deleting anything.
-    const uid = auth?.currentUser?.uid
-    if (uid && (await f.getDocFromServer(parent)).data()?.ownerUid !== uid) throw new Error('cloud/not-owner')
+    const user = auth?.currentUser
+    if (!user || (await f.getDocFromServer(parent)).data()?.ownerUid !== user.uid) throw new Error('cloud/not-owner')
+    // Backfill BEFORE touching subcollections, including for legacy accounts already over limit.
+    await getTripQuota(user)
     // Authorize every subdocument delete against the still-existing parent.
     for (const name of ['members', 'claims', 'expenses', 'people', 'joins', 'invites']) {
       // Do not delete a parent using an incomplete offline collection cache.
       const docs = await f.getDocsFromServer(f.collection(parent, name))
       await commit(f, db, docs.docs.map(row => ['delete', f.doc(parent, name, row.id)]), 499)
     }
-    await f.deleteDoc(parent)
+    await f.runTransaction(db, async tx => {
+      const trip = await tx.get(parent)
+      if (!trip.exists()) return // Another tab already finished deleting this trip.
+      if (trip.data().ownerUid !== user.uid) throw new Error('cloud/not-owner')
+      if (!isAdminUser(user)) {
+        const ref = f.doc(db, 'tripQuota', user.uid), quota = await tx.get(ref)
+        const count = quota.exists() ? quota.data().count : 0
+        if (count < 1) throw new Error('cloud/invalid-quota')
+        tx.set(ref, { count: count - 1, lastDeletedTripId: id })
+      }
+      tx.delete(parent)
+    })
   }
   async function ensureUserDoc(user) {
     const { db, firestore: f } = await client()
@@ -236,7 +290,7 @@ export function createCloudStore(getClient = getFirebase) {
     const { db, firestore: f } = await client()
     return f.updateDoc(f.doc(db, 'access', uid), { status, decidedAt: f.serverTimestamp(), decidedBy: adminUser.uid })
   }
-  return { requestAccess, subscribeAccess, subscribeAccessList, setAccessStatus, subscribeTrips, subscribeTrip, getTrip, loadTrip, createTrip, saveChanges, ensurePerson, getInvite, listInvites,
+  return { requestAccess, subscribeAccess, subscribeAccessList, setAccessStatus, subscribeTrips, subscribeTrip, getTrip, loadTrip, getTripQuota, createTrip, saveChanges, ensurePerson, getInvite, listInvites,
     createInvite, revokeInvite, joinTrip, claimMember, unclaimMember,
     leaveTrip: (id, user) => removeMember(id, user.uid), removeMember, setRole, deleteTrip, ensureUserDoc }
 }

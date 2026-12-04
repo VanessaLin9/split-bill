@@ -26,9 +26,11 @@ describe('collaboration rules sanity (actual authorization is tested by the emul
   })
 })
 
-it('stage1 differs only in active(), after removing its temporary header', () => {
-  expect(stage1.replace(/^\/\/ Temporary stage 1:.*\n/, '').replace('function active() { return signedIn(); }',
-    'function active() { return signedIn() && (isAdmin() || approved()); }')).toBe(rules)
+it('keeps stage1 as the pre-quota rollout rules and final access boundaries intact', () => {
+  expect(stage1).toContain('function active() { return signedIn(); }')
+  expect(stage1).not.toContain('match /tripQuota/{uid}')
+  expect(rules).toContain('function maxOwnedCloudTrips() { return 10; }')
+  expect(rules).toContain('match /tripQuota/{uid}')
   for (const text of ['function isAdmin()', 'function approved()', 'match /access/{uid}', 'allow list: if isAdmin();',
     'request.resource.data.requestedAt == request.time', "hasOnly(['status', 'decidedAt', 'decidedBy'])",
     'allow read, write: if active() && request.auth.uid == uid;']) expect(rules).toContain(text)

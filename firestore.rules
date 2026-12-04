@@ -28,6 +28,39 @@ service cloud.firestore {
     // State after the current batch, so a new trip and its subdocuments can be created together.
     function writesTripAfter(tripId) { return canWrite(getAfter(tripDoc(tripId)).data); }
 
+    // CLOUD TRIP LIMIT: also change src/config/limits.js when changing this number.
+    function maxOwnedCloudTrips() { return 10; }
+    function quotaDoc(uid) { return /databases/$(database)/documents/tripQuota/$(uid); }
+    function quotaCount(uid) { return exists(quotaDoc(uid)) ? get(quotaDoc(uid)).data.count : 0; }
+    function quotaCreate(tripId) {
+      let after = getAfter(quotaDoc(request.auth.uid)).data;
+      return after.count == quotaCount(request.auth.uid) + 1
+        && after.count <= maxOwnedCloudTrips()
+        && after.lastCreatedTripId == tripId;
+    }
+    function quotaDelete(tripId) {
+      let after = getAfter(quotaDoc(request.auth.uid)).data;
+      return after.count == quotaCount(request.auth.uid) - 1 && after.count >= 0
+        && after.lastDeletedTripId == tripId;
+    }
+    function validQuotaDecrease(uid, after) {
+      let id = after.get('lastDeletedTripId', '');
+      return after.count == quotaCount(uid) - 1
+        && exists(tripDoc(id)) && get(tripDoc(id)).data.ownerUid == uid
+        && !existsAfter(tripDoc(id));
+    }
+    match /tripQuota/{uid} {
+      allow get: if active() && request.auth.uid == uid;
+      // Increasing alone is permitted for conservative legacy backfills. Rules cannot count queries.
+      allow create, update: if active() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['count', 'lastCreatedTripId', 'lastDeletedTripId'])
+        && request.resource.data.count is int && request.resource.data.count >= 0
+        && (!('lastCreatedTripId' in request.resource.data) || request.resource.data.lastCreatedTripId is string)
+        && (!('lastDeletedTripId' in request.resource.data) || request.resource.data.lastDeletedTripId is string)
+        && (request.resource.data.count >= quotaCount(uid) || validQuotaDecrease(uid, request.resource.data));
+      allow delete: if false;
+    }
+
     // --- joining through an invite link -------------------------------------------------
     // The joiner writes joins/{uid} (carrying the token) and updates the trip in ONE batch.
     function joinProof(tripId, uid) {
@@ -127,10 +160,14 @@ service cloud.firestore {
     match /trips/{tripId} {
       allow create: if active() && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.memberUids == [request.auth.uid]
-        && request.resource.data.get('roles', {}).size() == 0;
+        && request.resource.data.get('roles', {}).size() == 0
+        && (isAdmin() || quotaCreate(tripId));
+      // Creation transactions read their new ID to avoid replacing an existing trip.
+      // Only absence is readable here; existing trips still require membership.
+      allow get: if active() && !exists(tripDoc(tripId));
       allow read: if active() && isMember(resource.data);
       allow update: if active() && (isOwnerUpdate() || isEditorUpdate() || isLeave() || isJoin(tripId));
-      allow delete: if active() && isOwner(resource.data);
+      allow delete: if active() && isOwner(resource.data) && (isAdmin() || quotaDelete(tripId));
 
       // Split members and expenses: one document each, so concurrent edits do not clobber each other.
       match /members/{memberId} {

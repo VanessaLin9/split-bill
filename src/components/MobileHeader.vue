@@ -27,7 +27,8 @@
           </li>
         </ul>
         <div class="flex flex-col gap-2 mb-4">
-          <button :disabled="busy" class="menu-action" @click="act('new')">{{ t('newTrip') }}</button>
+          <p v-if="quotaMessage" role="status" class="text-amber-200">{{ quotaMessage }}</p>
+          <button :disabled="busy || !!quotaMessage" class="menu-action" @click="act('new')">{{ t('newTrip') }}</button>
           <button :disabled="busy" class="menu-action" @click="act('upload')">{{ t('uploadLocal') }}</button>
         </div>
       </template>
@@ -57,7 +58,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import MenuDialog from './MenuDialog.vue'
-const props = defineProps({ cloudBlocked: Boolean, isAdmin: Boolean, pendingCount: Number, configured: Boolean, user: Object, authBusy: Boolean, name: String, activeId: String, status: String, role: String, readOnly: Boolean, trips: Array, busy: Boolean, language: String, t: Function })
+const props = defineProps({ quotaMessage: String, cloudBlocked: Boolean, isAdmin: Boolean, pendingCount: Number, configured: Boolean, user: Object, authBusy: Boolean, name: String, activeId: String, status: String, role: String, readOnly: Boolean, trips: Array, busy: Boolean, language: String, t: Function })
 const emit = defineEmits(['sign-in', 'sign-out', 'language', 'select', 'new', 'upload', 'rename', 'share', 'people', 'delete', 'restore', 'admin', 'access'])
 const menu = ref(''), draft = ref('')
 const cloud = computed(() => !!(props.configured && props.user && props.activeId))

@@ -271,3 +271,34 @@ describe('invite expiry against real rules', () => {
     await stores.alice.deleteTrip(id)
   })
 })
+
+// Isolated accounts keep quota scenarios independent of the collaboration flow above.
+describe.skipIf(process.env.RULES_FILE === 'firestore.rules.stage1')('owned trip quota with real client and rules', () => {
+  async function account(uid) {
+    await env.withSecurityRulesDisabled(ctx => firestore.setDoc(firestore.doc(ctx.firestore(), 'access', uid), {status:'approved'}))
+    const db = env.authenticatedContext(uid, {email:`${uid}@example.com`, email_verified:true}).firestore()
+    const person = user(uid)
+    return { db, person, store:createCloudStore(async () => ({db, auth:{currentUser:person}, firestore})) }
+  }
+  it('backfills a legacy account to 12, blocks creation, then permits creation after deleting down to 9', async () => {
+    const {db, person, store} = await account('legacy-quota')
+    await env.withSecurityRulesDisabled(async ctx => {
+      for (let i = 0; i < 12; i++) await firestore.setDoc(firestore.doc(ctx.firestore(), 'trips', `legacy-quota-${i}`),
+        {ownerUid:person.uid, memberUids:[person.uid], name:'Legacy', roles:{}})
+    })
+    expect(await failsWith(store.createTrip(defaultTrip(), person))).toMatchObject({code:'cloud/trip-limit', count:12})
+    expect((await firestore.getDoc(firestore.doc(db, 'tripQuota', person.uid))).data().count).toBe(12)
+    for (let i = 0; i < 3; i++) await store.deleteTrip(`legacy-quota-${i}`)
+    await store.createTrip(defaultTrip(), person)
+    expect((await firestore.getDoc(firestore.doc(db, 'tripQuota', person.uid))).data().count).toBe(10)
+  })
+  it('uses the higher stored counter and allows only one of two concurrent creations at 9', async () => {
+    const {db, person, store} = await account('concurrent-quota')
+    // Simulate the conservative stored count from another device; the query sees fewer trips.
+    await env.withSecurityRulesDisabled(ctx => firestore.setDoc(firestore.doc(ctx.firestore(), 'tripQuota', person.uid), {count:9}))
+    const results = await Promise.allSettled([store.createTrip(defaultTrip(), person), store.createTrip(defaultTrip(), person)])
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(result => result.status === 'rejected').reason.code).toBe('cloud/trip-limit')
+    expect((await firestore.getDoc(firestore.doc(db, 'tripQuota', person.uid))).data().count).toBe(10)
+  })
+})
