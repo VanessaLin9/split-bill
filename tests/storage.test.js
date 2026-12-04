@@ -10,6 +10,13 @@ function memoryStorage(initial = {}) {
 }
 
 describe('v3 storage', () => {
+  it('defaults a new trip to TWD without changing saved trips with a configured base currency', () => {
+    expect(defaultTrip().trip.baseCurrency).toBe('TWD')
+    const data = defaultTrip(); data.trip.baseCurrency = 'USD'
+    const storage = memoryStorage({ [STORAGE_KEY]: JSON.stringify(data) })
+    expect(loadTrip(storage).trip.baseCurrency).toBe('USD')
+    expect(storage.getItem(STORAGE_KEY)).toBe(JSON.stringify(data))
+  })
   it('migrates v2 expenses to TWD snapshots without changing settlement', () => {
     const v2 = { schemaVersion: 2, trip: { id: 'trip', name: '', members: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
       expenses: [{ id: 'one', amount: 100, paidBy: 'a', sharedWith: ['a', 'b'], description: 'meal' }],

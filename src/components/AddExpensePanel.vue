@@ -26,9 +26,7 @@
 
         <div class="space-y-2">
           <label class="block text-white/90 text-sm text-left">{{ t('currency') }}</label>
-          <select :aria-label="t('currency')" :value="currency" @change="$emit('update:currency', $event.target.value)" class="w-full bg-slate-800 border border-white/20 rounded-lg px-3 py-2 text-white">
-            <option v-for="code in SUPPORTED_CURRENCIES" :key="code">{{ code }}</option>
-          </select>
+          <AppSelect :aria-label="t('currency')" :model-value="currency" @update:model-value="$emit('update:currency', $event)" :disabled="readOnly" :options="SUPPORTED_CURRENCIES.map(code => ({ value: code, label: code }))" class="w-full" />
           <div v-if="currency !== trip.baseCurrency" class="text-sm text-blue-100 space-y-1" aria-live="polite">
             <p v-if="rate !== null">{{ t('selectedRate') }}: 1 {{ currency }} = {{ Number(rate.toPrecision(5)) }} {{ trip.baseCurrency }}</p>
             <p v-else role="alert" class="text-amber-200">{{ t('noRateForExpense') }}</p>
@@ -38,15 +36,7 @@
         </div>
         <div>
           <label class="block text-white/90 text-sm mb-2 text-left">{{ t('payer') }}</label>
-          <select
-            :aria-label="t('payer')"
-            :value="paidBy"
-            @change="$emit('update:paidBy', $event.target.value)"
-            class="w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-purple-500/50"
-          >
-            <option disabled value="">{{ t('selectPayer') }}</option>
-            <option v-for="member in members" :key="member.id" :value="member.id" class="text-gray-900">{{ member.name }}</option>
-          </select>
+          <AppSelect :aria-label="t('payer')" :model-value="paidBy" @update:model-value="$emit('update:paidBy', $event)" :disabled="readOnly" :placeholder="t('selectPayer')" :options="members.map(member => ({ value: member.id, label: member.name }))" class="w-full" />
         </div>
 
         <div>
@@ -101,6 +91,7 @@
 </template>
 
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { computed } from 'vue'
 import OfficialRates from './OfficialRates.vue'
 import { getOfficialRate } from '../lib/fx'

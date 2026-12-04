@@ -54,14 +54,15 @@ async function setup({ local = defaultTrip(), remote = [], hash = '', configured
   store.subscribeAccess = vi.fn((uid, next) => { emitAccess = status => next(status ? { status } : null, {}); queueMicrotask(() => emitAccess(accessStatus === 'none' ? null : accessStatus)); return vi.fn() })
   const access = accessStatus ? useAccess(auth, { store }) : undefined
   const history = { replaceState: vi.fn() }
-  const sync = useCloudSync(auth, source, { store, storage, location: { hash, pathname: '/split-bill/', search: '' }, history, access })
+  const onTripDeleted = vi.fn()
+  const sync = useCloudSync(auth, source, { store, storage, location: { hash, pathname: '/split-bill/', search: '' }, history, access, onTripDeleted })
   stop = () => { sync.stop(); access?.stop() }
   if (signedIn) auth.user.value = { uid: 'o', displayName: 'Owner' }
   await tick()
   const emit = (id, change = {}) => {
     const value = { ...clone(snapshots.get(id)), ...change }; snapshots.set(id, value); subscriptions.get(id)?.cb(value)
   }
-  return { sync, source, auth, store, storage, history, access, emitAccess: status => emitAccess(status), snapshots, subscriptions, emit, stops,
+  return { sync, source, auth, store, storage, history, access, onTripDeleted, emitAccess: status => emitAccess(status), snapshots, subscriptions, emit, stops,
     emitList: (value, metadata) => emitList(value, metadata), listError: value => listError(value) }
 }
 afterEach(() => { stop?.(); stop = undefined; vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -274,7 +275,7 @@ describe('live subscriptions and queued edits', () => {
     s.emit(id, { trip: { ...trip, roles: { o: 'editor' } } })
     expect(s.source.addMember('Yes')).toBe(true)
   })
-  it.each(['membership', 'permission', 'deleted', 'list'])('falls back with a banner on %s', async kind => {
+  it.each(['membership', 'permission', 'deleted', 'list'])('shows a removal page state on %s', async kind => {
     vi.useFakeTimers()
     const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
     if (kind === 'membership') s.emit(id, { trip: { ...s.snapshots.get(id).trip, memberUids: [] } })
@@ -286,16 +287,18 @@ describe('live subscriptions and queued edits', () => {
     }
     if (kind === 'deleted') s.subscriptions.get(id).cb(null)
     if (kind === 'list') s.emitList([])
-    expect(s.sync.activeId.value).toBe(''); expect(s.sync.banner.value).toBeTruthy()
+    expect(s.sync.activeId.value).toBe(''); expect(s.sync.banner.value).toBe(''); expect(s.sync.removedTrip.value).toMatchObject({ id, name: 'Local' })
     expect(s.sync.status.value).toBe('home'); expect(s.source.readOnly.value).toBe(true)
   })
-  it('falls back to another trip, remembers selection and cleans listeners on switch/logout', async () => {
+  it('waits for a trip choice after deletion and cleans listeners on switch/logout', async () => {
     const a = content(), b = content(), s = await setup({ remote: [a, b] })
     await s.sync.selectTrip(b.trip.id); await tick()
     expect(s.subscriptions.has(a.trip.id)).toBe(false)
     expect(s.storage.getItem('split-bill:cloud-selected:o')).toBe(b.trip.id)
     s.subscriptions.get(b.trip.id).cb(null); await tick()
-    expect(s.sync.activeId.value).toBe(a.trip.id)
+    expect(s.sync.activeId.value).toBe(''); expect(s.sync.removedTrip.value).toMatchObject({ id: b.trip.id })
+    await s.sync.selectTrip(a.trip.id); await tick()
+    expect(s.sync.removedTrip.value).toBeNull()
     s.auth.user.value = null
     expect(s.subscriptions.size).toBe(0); expect(s.stops.every(fn => fn.mock.calls.length)).toBe(true)
   })
@@ -504,7 +507,7 @@ describe('cloud cache entry and removal regressions', () => {
     s.emitList([{ id: b.trip.id, ...s.snapshots.get(b.trip.id).trip }], { fromCache: false }); await tick()
     expect(s.sync.activeId.value).toBe(b.trip.id)
     s.subscriptions.get(b.trip.id).cb(null); await tick()
-    expect(s.sync.status.value).toBe('home'); expect(s.sync.banner.value).toBe('tripDeleted')
+    expect(s.sync.status.value).toBe('home'); expect(s.sync.banner.value).toBe(''); expect(s.sync.removedTrip.value.reason).toBe('tripDeleted')
     await vi.advanceTimersByTimeAsync(8000)
     expect(s.sync.activeId.value).toBe(''); expect(s.sync.status.value).toBe('home')
   })
@@ -518,7 +521,7 @@ describe('cloud cache entry and removal regressions', () => {
       if (attempt < 3) await vi.advanceTimersByTimeAsync(1000)
     }
     expect(s.sync.activeId.value).toBe(''); expect(s.sync.status.value).toBe('home')
-    expect(s.sync.banner.value).toBe('tripRemoved'); expect(s.source.readOnly.value).toBe(true)
+    expect(s.sync.banner.value).toBe(''); expect(s.sync.removedTrip.value.reason).toBe('tripRemoved'); expect(s.source.readOnly.value).toBe(true)
   })
   it('allows cached trips immediately offline', async () => {
     vi.stubGlobal('navigator', { onLine: false })
@@ -533,12 +536,12 @@ describe('cloud cache entry and removal regressions', () => {
     s.emit(id, correct)
     expect(s.sync.status.value).toBe('synced'); expect(s.sync.busy.value).toBe(false)
   })
-  it('opens another cloud trip after server-confirmed removal', async () => {
+  it('waits on the removal page without automatically opening another cloud trip', async () => {
     const a = content(), b = content(), s = await setup({ remote: [a, b] })
     await s.sync.selectTrip(a.trip.id); await tick()
     s.emit(a.trip.id, { trip: { ...s.snapshots.get(a.trip.id).trip, memberUids: [] } }); await tick()
-    expect(s.sync.activeId.value).toBe(b.trip.id); expect(s.sync.status.value).toBe('synced')
-    expect(s.sync.banner.value).toBe('tripRemoved')
+    expect(s.sync.activeId.value).toBe(''); expect(s.sync.status.value).toBe('home')
+    expect(s.sync.banner.value).toBe(''); expect(s.sync.removedTrip.value.reason).toBe('tripRemoved')
   })
   it('cancels list and permission retry timers on explicit local choice and stop', async () => {
     vi.useFakeTimers()
@@ -632,4 +635,71 @@ it('uses ensureUserDoc denial as the access signal and suppresses the generic sy
   expect(s.access.denied.value).toBe(true); expect(s.access.cloudUser.value).toBeNull()
   expect(s.sync.error.value).toBe(''); expect(s.sync.status.value).toBe('local')
   expect(s.sync.dialog.value).toBeNull()
+})
+
+describe('self deletion and removal routing', () => {
+  it.each(['deleted', 'membership', 'list', 'permission'])('keeps self-deletion %s events out of the removal page until success, then switches and notifies once', async kind => {
+    const a = content(), b = content(); a.trip.name = 'Taipei'; b.trip.name = 'Tokyo'
+    const s = await setup({ remote: [a, b] }), id = a.trip.id
+    await s.sync.selectTrip(id); await tick()
+    const oldListener = s.subscriptions.get(id)
+    let finish
+    s.store.deleteTrip.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const deleting = s.sync.deleteActiveTrip()
+    expect(s.sync.busy.value).toBe(true); expect(s.source.readOnly.value).toBe(true)
+    await s.sync.deleteActiveTrip(); expect(s.store.deleteTrip).toHaveBeenCalledOnce()
+    if (kind === 'deleted') oldListener.cb(null)
+    if (kind === 'membership') s.emit(id, { trip: { ...s.snapshots.get(id).trip, memberUids: [] } })
+    if (kind === 'list') s.emitList([{ id: b.trip.id, ...s.snapshots.get(b.trip.id).trip }])
+    if (kind === 'permission') oldListener.err({ code: 'permission-denied' })
+    expect(s.sync.removedTrip.value).toBeNull(); expect(s.sync.activeId.value).toBe(id)
+    expect(s.sync.busy.value).toBe(true); expect(s.onTripDeleted).not.toHaveBeenCalled()
+    finish(); expect(await deleting).toBe(true); await tick()
+    expect(s.sync.activeId.value).toBe(b.trip.id); expect(s.sync.removedTrip.value).toBeNull()
+    expect(s.sync.banner.value).toBe(''); expect(s.onTripDeleted).toHaveBeenCalledOnce(); expect(s.onTripDeleted).toHaveBeenCalledWith('Taipei')
+    oldListener.cb(null); oldListener.err({ code: 'permission-denied' })
+    expect(s.sync.activeId.value).toBe(b.trip.id); expect(s.sync.removedTrip.value).toBeNull()
+  })
+  it('keeps a failed deletion on the active trip with an error and no success toast', async () => {
+    const a = content(), b = content(), s = await setup({ remote: [a, b] })
+    const id = s.sync.activeId.value
+    s.store.deleteTrip.mockRejectedValueOnce({ code: 'unavailable' })
+    expect(await s.sync.deleteActiveTrip()).toBe(false)
+    expect(s.sync.activeId.value).toBe(id); expect(s.sync.error.value).toBe('unavailable')
+    expect(s.source.readOnly.value).toBe(false); expect(s.sync.busy.value).toBe(false)
+    expect(s.onTripDeleted).not.toHaveBeenCalled(); expect(s.sync.removedTrip.value).toBeNull()
+    await s.sync.deleteActiveTrip(); expect(s.onTripDeleted).toHaveBeenCalledOnce()
+  })
+  it('goes home after deleting the last cloud trip and ignores completions from a previous account', async () => {
+    const a = content(), s = await setup({ remote: [a] })
+    await s.sync.deleteActiveTrip(); expect(s.sync.status.value).toBe('home')
+    expect(s.sync.removedTrip.value).toBeNull(); expect(s.onTripDeleted).toHaveBeenCalledOnce()
+    await s.sync.selectTrip(a.trip.id); await tick()
+    let finish
+    s.store.deleteTrip.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const deleting = s.sync.deleteActiveTrip(); s.auth.user.value = null; finish(); await deleting
+    expect(s.onTripDeleted).toHaveBeenCalledOnce(); expect(s.sync.status.value).toBe('local')
+  })
+  it('does not switch on a server-list removal, preserves its name, and clears the page only on an explicit choice', async () => {
+    const a = content(), b = content(); a.trip.name = 'Removed trip'
+    const s = await setup({ remote: [a, b] }); await s.sync.selectTrip(a.trip.id); await tick()
+    const count = s.store.subscribeTrip.mock.calls.length
+    s.emitList([{ id: b.trip.id, ...s.snapshots.get(b.trip.id).trip }]); await tick()
+    expect(s.sync.removedTrip.value).toMatchObject({ id: a.trip.id, name: 'Removed trip' })
+    expect(s.sync.activeId.value).toBe(''); expect(s.store.subscribeTrip).toHaveBeenCalledTimes(count)
+    s.emitList([{ id: b.trip.id, ...s.snapshots.get(b.trip.id).trip }]); await tick()
+    expect(s.sync.removedTrip.value).toBeTruthy()
+    await s.sync.selectTrip(b.trip.id); await tick(); expect(s.sync.removedTrip.value).toBeNull()
+    expect(s.sync.activeId.value).toBe(b.trip.id)
+    s.subscriptions.get(b.trip.id).cb(null); s.sync.goHome()
+    expect(s.sync.removedTrip.value).toBeNull(); expect(s.sync.status.value).toBe('home')
+  })
+  it('treats voluntary leave as a local departure even when its listener fires first', async () => {
+    const a = content(), b = content(), s = await setup({ remote: [a, b] }), id = s.sync.activeId.value
+    s.emit(id, { trip: { ...s.snapshots.get(id).trip, ownerUid: 'other' } })
+    s.store.leaveTrip.mockImplementation(async () => s.subscriptions.get(id).cb(null))
+    await s.sync.leave(); await tick()
+    expect(s.sync.activeId.value).not.toBe(id); expect(s.sync.removedTrip.value).toBeNull()
+    expect(s.onTripDeleted).not.toHaveBeenCalled()
+  })
 })

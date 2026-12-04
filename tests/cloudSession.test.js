@@ -19,9 +19,9 @@ it('keeps unconfigured startup local and handles an invitation without loading c
   sync.closeJoin(); expect(sync.join.value).toBeNull(); sync.stop()
 })
 it('shares reactive state with the lazy sync implementation and forwards actions/cleanup', async () => {
-  const source = {}, auth = { configured: true }, sync = useCloudSession(auth, source)
+  const source = {}, auth = { configured: true }, onTripDeleted = vi.fn(), sync = useCloudSession(auth, source, { onTripDeleted })
   await sync.selectTrip('t')
-  expect(mock.start).toHaveBeenCalledWith(auth, source, expect.objectContaining({ state: expect.objectContaining({ status: sync.status }) }))
+  expect(mock.start).toHaveBeenCalledWith(auth, source, expect.objectContaining({ onTripDeleted, state: expect.objectContaining({ status: sync.status, removedTrip: sync.removedTrip }) }))
   expect(sync.status.value).toBe('synced'); expect(mock.select).toHaveBeenCalledWith('t')
   await sync.claimMember('m'); await sync.unclaimMember('u')
   expect(mock.claim).toHaveBeenCalledWith('m'); expect(mock.unclaim).toHaveBeenCalledWith('u')

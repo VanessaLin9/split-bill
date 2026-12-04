@@ -14,12 +14,12 @@ const selectedKey = uid => `split-bill:cloud-selected:${uid}`
 const editableMember = member => member && Object.fromEntries(Object.entries(member).filter(([key]) => key !== 'claimedBy'))
 
 export function useCloudSync(auth, source, { store = lazyCloudStore, storage = globalThis.localStorage,
-  location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user), pending: capturedPending, access } = {}) {
-  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId } = state
+  location = globalThis.location, history = globalThis.history, state = cloudSyncState(auth.user), pending: capturedPending, access, onTripDeleted = () => {} } = {}) {
+  const { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claimRows, claims, myClaimId, removedTrip } = state
   let user, epoch = 0, selection = 0, stopList, stopTrip, baseline, snapshot, listenerError = false, initialized = false, listFailed = false
   const overlays = new Map()
   let revision = 0, joinGeneration = 0
-  let listTimer, retryTimer
+  let listTimer, retryTimer, departure = null, lastKnownTrip = null
   let pending = capturedPending === undefined ? capturePendingInvite({ storage, location }) : capturedPending
   let openingInvite = null
   if (pending) join.value = { state: auth.configured ? 'logged-out' : 'unconfigured', ...pending }
@@ -41,6 +41,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     status.value = 'home'
   }
   function fallback(reason, id = activeId.value) {
+    // Firestore can report deletion/denial before our own write resolves.
+    if (reason && departure?.id === id) { departure.lost = true; return }
     if (openingInvite) {
       const request = openingInvite
       openingInvite = null
@@ -48,10 +50,13 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       join.value = { ...request, state: reason === 'tripDeleted' ? 'invalid' : 'denied' }
       return
     }
-    if (reason) banner.value = reason
+    const name = lastKnownTrip?.id === id ? lastKnownTrip.name : trips.value.find(trip => trip.id === id)?.name || ''
+    banner.value = ''
     trips.value = trips.value.filter(trip => trip.id !== id)
     cloudHome()
-    if (trips.value.length) void selectTrip(trips.value[0].id)
+    try { storage?.removeItem(selectedKey(user.uid)) } catch { /* optional selection */ }
+    if (reason) removedTrip.value = { id, name, reason }
+    else if (trips.value.length) void selectTrip(trips.value[0].id)
   }
   function overlayChanges(before, next, revision) {
     for (const key of Object.keys(next.trip)) {
@@ -101,6 +106,9 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   }
   async function selectTrip(id, { invite = null, attempt = 0 } = {}) {
     if (!user || !id) return
+    if (departure) return
+    removedTrip.value = null; banner.value = ''
+    if (lastKnownTrip?.id !== id) lastKnownTrip = { id, name: trips.value.find(trip => trip.id === id)?.name || '' }
     clearTimeout(retryTimer)
     openingInvite = invite
     const token = ++selection, account = user
@@ -126,17 +134,19 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
         openingInvite = null; join.value = null
       }
 
+      lastKnownTrip = { id, name: value.trip.name || '' }
       snapshot = value; tripDoc.value = value.trip; role.value = roleOf(value.trip, account.uid)
       claimRows.value = value.data.trip.members
       people.value = (value.trip.memberUids || []).map(uid => ({ uid, ...(value.people?.find(row => row.id === uid)?.data || {}), role: roleOf(value.trip, uid) }))
       baseline = applyOverlays(value.data)
-      source.setCloudTrip(baseline, write); source.setReadOnly(role.value === 'viewer')
-      busy.value = false; metaStatus(value.metadata)
+      source.setCloudTrip(baseline, write); source.setReadOnly(role.value === 'viewer' || !!departure)
+      busy.value = !!departure; metaStatus(value.metadata)
       if (!ensured) { ensured = true; void store.ensurePerson(id, account).catch(cause => { if (token === selection) fail(cause) }) }
     }, cause => {
       if (token !== selection) return
       busy.value = false; listenerError = true
       if (cause.code === 'permission-denied') {
+        if (departure?.id === id) { departure.lost = true; busy.value = true; status.value = 'syncing'; return }
         // Any of the four listeners can fail; stop them as a group and retry once per attempt.
         ++selection; stopTrip?.(); clearTimeout(retryTimer); source.setReadOnly(true)
         if (attempt < 3) {
@@ -238,7 +248,8 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   function login(account) {
     const token = ++epoch, skipMigration = !!pending || !!join.value
     clearTimeout(listTimer); listTimer = undefined; ++joinGeneration; openingInvite = null
-    stopList?.(); local(); user = account; trips.value = []; dialog.value = null; error.value = ''; initialized = false; listFailed = false
+    stopList?.(); departure = null; removedTrip.value = null; lastKnownTrip = null
+    local(); user = account; trips.value = []; dialog.value = null; error.value = ''; initialized = false; listFailed = false
     if (!account || !auth.configured) { if (pending) void prepareJoin(token); else if (join.value?.state !== 'invalid') join.value = null; return }
     status.value = 'loading'; source.setReadOnly(true)
     void store.ensureUserDoc(account).catch(cause => { if (token === epoch && !access?.markDenied(cause)) fail(cause) })
@@ -273,9 +284,13 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
   }
 
   async function leave() {
-    if (!user || !activeId.value || role.value === 'owner') return
+    if (!user || !activeId.value || role.value === 'owner' || departure) return
     const id = activeId.value, token = epoch
-    try { await store.leaveTrip(id, user); if (token === epoch && activeId.value === id) fallback('', id) } catch (cause) { if (token === epoch) fail(cause) }
+    departure = { id }; busy.value = true; source.setReadOnly(true)
+    try {
+      await store.leaveTrip(id, user)
+      if (token === epoch) { departure = null; if (activeId.value === id) fallback('', id) }
+    } catch (cause) { if (token === epoch) departureFailed(cause) }
   }
   async function changeClaim(method, target) {
     if (!user || !activeId.value || !snapshot) return false
@@ -293,9 +308,24 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     }
   }
   async function deleteActiveTrip() {
-    if (!user || !activeId.value || role.value !== 'owner') return
+    if (!user || !activeId.value || role.value !== 'owner' || departure) return false
     const id = activeId.value, token = epoch
-    try { await store.deleteTrip(id); if (token === epoch && activeId.value === id) fallback('', id) } catch (cause) { if (token === epoch) fail(cause) }
+    const name = tripDoc.value?.name || lastKnownTrip?.name || ''
+    departure = { id }; busy.value = true; source.setReadOnly(true); error.value = ''
+    try {
+      await store.deleteTrip(id)
+      if (token !== epoch) return false
+      departure = null
+      if (activeId.value === id) fallback('', id)
+      onTripDeleted(name)
+      return true
+    } catch (cause) { if (token === epoch) departureFailed(cause); return false }
+  }
+  function departureFailed(cause) {
+    const lost = departure?.lost, id = departure?.id
+    departure = null; busy.value = false; source.setReadOnly(role.value === 'viewer')
+    if (lost && id === activeId.value) fallback('tripUnavailable', id)
+    fail(cause)
   }
   function retry() { error.value = ''; if (listFailed && user) login(user); else if (activeId.value) void selectTrip(activeId.value) }
   const unwatch = watch(access ? [access.cloudUser, auth.user] : auth.user,
@@ -308,7 +338,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
     ++epoch; ++selection; unwatch(); stopList?.(); stopTrip?.(); source.endCloudSession()
     globalThis.window?.removeEventListener('online', online); globalThis.window?.removeEventListener('offline', offline)
   }
-  return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claims, myClaimId, choose, selectTrip,
+  return { trips, activeId, status, error, dialog, busy, role, people, tripDoc, banner, join, claims, myClaimId, removedTrip, choose, selectTrip,
     claimMember: memberId => changeClaim('claimMember', memberId), unclaimMember: uid => changeClaim('unclaimMember', uid),
     newTrip: () => upload(defaultTrip()), uploadLocal: () => {
       if (dialog.value || busy.value || !user) return
@@ -316,6 +346,7 @@ export function useCloudSync(auth, source, { store = lazyCloudStore, storage = g
       if (conflict) dialog.value = { type: 'conflict-prompt', id: conflict.id, canOverwrite: conflict.ownerUid === user.uid }
       else promptUpload(true)
     }, retry, stop,
-    useLocal: ({ preserveInvite = false } = {}) => { if (!preserveInvite) closeJoin(); clearTimeout(listTimer); initialized = true; dialog.value = null; banner.value = ''; local() },
+    goHome: () => { removedTrip.value = null; banner.value = ''; cloudHome() },
+    useLocal: ({ preserveInvite = false } = {}) => { if (!preserveInvite) closeJoin(); clearTimeout(listTimer); initialized = true; departure = null; removedTrip.value = null; dialog.value = null; banner.value = ''; local() },
     confirmJoin: () => prepareJoin(epoch), closeJoin, retryJoin: () => prepareJoin(epoch), leave, deleteActiveTrip, store }
 }

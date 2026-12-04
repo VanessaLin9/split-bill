@@ -107,6 +107,20 @@ describe('access state and soft gate', () => {
 })
 
 describe('admin server list and retries', () => {
+  it('prevents duplicate writes, retains a failed row, and ignores late decisions after account changes', async () => {
+    let finish, reject
+    const auth = { user: ref({ ...user, email: ADMIN_EMAIL }) }
+    const store = { subscribeAccessList: next => { next([{ uid: 'u', status: 'pending' }]); return () => {} },
+      setAccessStatus: vi.fn(() => new Promise((yes, no) => { finish = yes; reject = no })) }
+    admin = useAccessAdmin(auth, { store })
+    const first = admin.decide('u', 'rejected')
+    await admin.decide('u', 'approved'); expect(store.setAccessStatus).toHaveBeenCalledOnce()
+    reject({ code: 'unavailable' }); await first
+    expect(admin.rows.value[0].status).toBe('pending'); expect(admin.busy.value).toBe('')
+    expect(admin.error.value).toBe('unavailable')
+    const retry = admin.retry(); auth.user.value = null; finish(); await retry
+    expect(admin.rows.value).toEqual([]); expect(admin.error.value).toBe('')
+  })
   it('subscribes only for admin, uses snapshots for count, retries writes and clears on account change', async () => {
     const auth = { user: ref(user) }, listeners = []
     const store = { subscribeAccessList: vi.fn((next, error) => {
@@ -117,7 +131,7 @@ describe('admin server list and retries', () => {
     listeners[0].next([{ uid: 'u', status: 'pending' }]); expect(admin.pendingCount.value).toBe(1)
     await admin.decide('u', 'approved'); expect(admin.error.value).toBe('unavailable')
     await admin.retry(); expect(store.setAccessStatus).toHaveBeenCalledTimes(2); expect(admin.error.value).toBe('')
-    expect(admin.rows.value[0].status).toBe('pending')
+    expect(admin.rows.value[0].status).toBe('approved'); expect(admin.pendingCount.value).toBe(0)
     listeners[0].next([{ uid: 'u', status: 'approved' }]); expect(admin.pendingCount.value).toBe(0)
     listeners[0].error({ code: 'permission-denied' }); expect(admin.error.value).toBe('permission-denied')
     admin.retry(); expect(listeners[0].off).toHaveBeenCalledOnce()

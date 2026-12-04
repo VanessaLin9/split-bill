@@ -5,7 +5,7 @@ import MyAccountPanel from '../src/components/MyAccountPanel.vue'
 import source from '../src/components/MyAccountPanel.vue?raw'
 import { translations } from '../src/config/translation'
 import { formatMoney } from '../src/lib/money'
-import { mount, withRender } from './helpers/vueRenderer'
+import { mount, withRender, selectTrigger, selectOption } from './helpers/vueRenderer'
 
 const trip = { baseCurrency: 'TWD', fxRates: { USD: { rate: 32, source: 'official' } } }
 const members = [{ id: 'a', name: 'Alice' }, { id: 'b', name: 'Bob' }, { id: 'c', name: 'Chris' }, { id: 'd', name: 'Dana' }]
@@ -26,7 +26,7 @@ describe('MyAccountPanel', () => {
     expect(html).toContain(translations[language].approximateAmount.replace('{amount}', formatMoney(310, 'TWD')))
     expect(html).not.toContain(formatMoney(320, 'TWD'))
     expect(html).toContain('Bob'); expect(html).toContain(translations[language].minePaidThis)
-    expect(html).not.toContain('<button'); expect(html).not.toContain('undefined')
+    expect(html).toContain('aria-haspopup="listbox"'); expect(html).not.toContain('undefined')
   })
   it('omits the approximate line for TWD and shows who pays whom in both directions', async () => {
     const html = await render({ myClaimId: 'b' })
@@ -41,11 +41,18 @@ describe('MyAccountPanel', () => {
   })
   it('shows a gentle claim prompt and jumps to the members UI', async () => {
     let jumped = false
-    const view = mount(withRender(MyAccountPanel, source), { ...props, myClaimId: '', onMembers: () => { jumped = true } })
-    expect(view.text()).toContain('還沒認領分帳成員。認領後可看到你的個人帳務')
+    const view = mount(withRender(MyAccountPanel, source), { ...props, myClaimId: '', canClaimMember: true, onMembers: () => { jumped = true } })
+    expect(view.text()).toContain(t('mineClaimPrompt'))
+    expect(view.text(view.find('button')[0])).toBe(t('goToMembersToClaim'))
     view.find('button')[0].props.onClick(); expect(jumped).toBe(true)
     expect(view.find('article')).toHaveLength(0)
     view.unmount()
+  })
+  it.each(['zh', 'en'])('does not offer claim navigation when claiming is unavailable in %s', async language => {
+    const html = await render({ myClaimId: '', canClaimMember: false, t: key => translations[language][key] })
+    expect(html).toContain(translations[language].mineClaimUnavailable)
+    expect(html).not.toContain('<button')
+    expect(html).not.toContain(translations[language].goToMembersToClaim)
   })
   it('shows both empty states for an uninvolved member or an empty trip', async () => {
     for (const overrides of [{ myClaimId: 'd' }, { expenses: [] }]) {
@@ -57,8 +64,8 @@ describe('MyAccountPanel', () => {
   it('uses shared display currency for summaries/settlements while rows retain input currency', async () => {
     const view = mount(withRender(MyAccountPanel, source), { ...props,
       'onUpdate:displayCurrency': value => { view.state.displayCurrency = value } })
-    view.find('select')[0].props.onChange({ target: { value: 'USD' } }); await nextTick()
-    expect(view.find('select')[0].props.value).toBe('USD')
+    await selectOption(view, t('displayCurrency'), 'USD')
+    expect(view.text(selectTrigger(view))).toContain('USD')
     expect(view.text()).toContain(t('minePaid') + formatMoney(9.69, 'USD'))
     expect(view.text()).toContain('Chris 要付給你 ' + formatMoney(3.23, 'USD'))
     expect(view.text()).toContain(formatMoney(101, 'TWD'))

@@ -8,6 +8,6 @@ export function cloudSyncState(user) {
   return {
     claimRows, claims, myClaimId,
     trips: ref([]), activeId: ref(''), status: ref('local'), error: ref(''), dialog: ref(null), busy: ref(false),
-    role: ref('owner'), people: ref([]), tripDoc: ref(null), banner: ref(''), join: ref(null),
+    role: ref('owner'), people: ref([]), tripDoc: ref(null), banner: ref(''), join: ref(null), removedTrip: ref(null),
   }
 }

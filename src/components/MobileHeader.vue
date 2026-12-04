@@ -42,7 +42,7 @@
         <button v-if="cloud" :disabled="busy" class="menu-action" @click="act('people')">{{ t('accountMembers') }}</button>
         <button v-if="cloud && role !== 'owner'" :disabled="busy" class="menu-action" @click="act('people')">{{ t('leaveTrip') }}</button>
         <button v-if="cloud && role === 'owner'" :disabled="busy" class="menu-action text-red-200" @click="act('delete')">{{ t('deleteTrip') }}</button>
-        <button v-if="!readOnly && (!cloud || canEdit)" :disabled="busy" class="menu-action" @click="act('restore')">{{ t('restoreDefaults') }}</button>
+        <button v-if="!readOnly && (!activeId || role === 'owner')" :disabled="busy" class="menu-action text-red-200 border-red-300/40 bg-red-950/40" @click="act('restore')">{{ t('clearAllData') }}</button>
       </div>
     </template>
     <div v-else class="space-y-3">

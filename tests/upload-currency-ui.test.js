@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick, createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import { mount, withRender } from './helpers/vueRenderer'
+import { mount, withRender, selectTrigger, selectOption } from './helpers/vueRenderer'
 import SyncDialog from '../src/components/SyncDialog.vue'
 import source from '../src/components/SyncDialog.vue?raw'
 import { translations } from '../src/config/translation'
@@ -30,7 +30,7 @@ describe('upload currency UI', () => {
     view = mount(withRender(SyncDialog, source), { plan: { type: 'upload-currency', data: local }, t })
     await nextTick()
     expect(view.text()).toContain('1 筆台幣、3 筆韓元、2 筆未標示幣別')
-    expect(view.find('select')[0].props.value).toBe('KRW')
+    expect(view.text(selectTrigger(view))).toContain('韓元 (KRW)')
     expect(button('uploadConfirm').props.disabled).toBe(false)
     const panel = view.find('section')[0]
     expect(panel.props.class).toContain('overflow-y-auto'); expect(panel.props.class).toContain('max-h-')
@@ -52,9 +52,11 @@ describe('upload currency UI', () => {
     await nextTick()
     expect(button('uploadConfirm').props.disabled).toBe(true)
     expect(view.text()).toContain(t('uploadRateRequired'))
-    expect(view.find('option').find(o => o.props.value === 'KRW').props.disabled).toBe(true)
+    selectTrigger(view).props.onClick(); await nextTick()
+    expect(view.find('li').find(o => view.text(o).includes('KRW')).props['aria-disabled']).toBe(true)
+    selectTrigger(view).props.onKeydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); await nextTick()
     button('uploadConfirm').props.onClick(); expect(choices).toEqual([])
-    view.find('select')[0].props.onChange({ target: { value: 'TWD' } }); await nextTick()
+    await selectOption(view, t('mainCurrency'), '台幣 (TWD)')
     button('uploadConfirm').props.onClick(); expect(choices).toEqual([['confirm-upload', 'TWD']])
     button('cancel').props.onClick()
     view.find('div')[0].props.onKeydown({ key: 'Escape', stopPropagation() {} })

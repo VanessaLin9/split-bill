@@ -6,14 +6,10 @@
           <input :aria-label="t('description')" :value="draft.description" @input="draft.description = $event.target.value" class="edit-field" />
         </label>
         <label class="block text-sm">{{ t('payer') }}
-          <select :aria-label="t('payer')" :value="draft.paidBy" @change="draft.paidBy = $event.target.value" class="edit-field">
-            <option v-for="member in trip.members" :key="member.id" :value="member.id">{{ member.name }}</option>
-          </select>
+          <AppSelect :aria-label="t('payer')" v-model="draft.paidBy" :disabled="readOnly" :options="trip.members.map(member => ({ value: member.id, label: member.name }))" class="w-full" />
         </label>
         <label class="block text-sm">{{ t('currency') }}
-          <select :aria-label="t('currency')" :value="draft.currency" @change="draft.currency = $event.target.value" class="edit-field">
-            <option v-for="code in SUPPORTED_CURRENCIES" :key="code">{{ code }}</option>
-          </select>
+          <AppSelect :aria-label="t('currency')" v-model="draft.currency" :disabled="readOnly" :options="SUPPORTED_CURRENCIES.map(code => ({ value: code, label: code }))" class="w-full" />
         </label>
         <p v-if="missingRate" role="alert" class="text-sm text-amber-200">{{ t('noRateForExpense') }}</p>
         <label class="block text-sm">{{ t('amount') }}
@@ -36,6 +32,7 @@
   </MenuDialog>
 </template>
 <script setup>
+import AppSelect from './AppSelect.vue'
 import { computed, ref } from 'vue'
 import MenuDialog from './MenuDialog.vue'
 import { CURRENCIES, SUPPORTED_CURRENCIES } from '../config/currencies'
