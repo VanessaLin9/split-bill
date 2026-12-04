@@ -2,6 +2,7 @@
   <div v-if="plan || busy" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" @keydown.esc.stop="cancel">
     <section role="dialog" aria-modal="true" aria-labelledby="sync-dialog-title" tabindex="-1" ref="panel" class="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-md rounded-2xl bg-slate-900 border border-white/20 p-6 text-white shadow-xl" @keydown.tab="trapFocus">
       <h2 id="sync-dialog-title" class="text-lg font-semibold mb-3">{{ t(busy ? 'cloudLoading' : currencyStep ? 'uploadCurrencyTitle' : 'migrationTitle') }}</h2>
+      <p v-if="quotaMessage" role="status" class="text-sm text-amber-200 mb-3">{{ quotaMessage }}</p>
       <template v-if="currencyStep && !busy">
         <p class="text-sm text-blue-100 mb-4" aria-live="polite">{{ summary }}</p>
         <label for="upload-main-currency" class="block text-sm mb-2">{{ t('mainCurrency') }}</label>
@@ -18,7 +19,7 @@
         <p class="text-sm text-blue-100 mb-5">{{ t(messages[plan.type]) }}</p>
         <p class="text-xs text-white/60 mb-4">{{ t('localPreserved') }}</p>
         <div class="flex flex-col gap-2">
-          <button v-for="choice in choices" :key="choice.value" class="rounded-lg border border-white/20 bg-white/10 px-3 py-3 text-sm text-left hover:bg-white/20" @click="$emit('choose', choice.value)">{{ t(choice.label) }}</button>
+          <button v-for="choice in choices" :key="choice.value" :disabled="!!quotaMessage && ['new', 'upload'].includes(choice.value)" class="rounded-lg border border-white/20 bg-white/10 px-3 py-3 text-sm text-left hover:bg-white/20" @click="$emit('choose', choice.value)">{{ t(choice.label) }}</button>
         </div>
       </template>
     </section>
@@ -30,7 +31,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { SUPPORTED_CURRENCIES } from '../config/currencies'
 import { getOfficialRate } from '../lib/fx'
 import { currencySummary, defaultMainCurrency } from '../lib/uploadCurrency'
-const props = defineProps({ plan: Object, busy: Boolean, t: Function })
+const props = defineProps({ quotaMessage: String, plan: Object, busy: Boolean, t: Function })
 const emit = defineEmits(['choose'])
 const panel = ref(null)
 const mainCurrency = ref('TWD')

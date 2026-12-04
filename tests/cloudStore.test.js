@@ -107,9 +107,9 @@ describe('Firestore collaboration writes', () => {
     const { store, batches } = setup(), data = defaultTrip()
     data.trip.members = Array.from({ length: 1000 }, (_, i) => ({ id: `m${i}`, name: `M${i}` }))
     await store.createTrip(data, user)
-    expect(batches.map(b => b.length)).toEqual([500, 500, 2])
-    expect(batches[0][0]).toMatchObject(['set', `trips/${data.trip.id}`, { ownerUid: 'o', memberUids: ['o'], roles: {} }])
-    expect(batches[0][1]).toEqual(['set', `trips/${data.trip.id}/people/o`, { displayName: 'Owner', photoURL: '', joinedAt: expect.any(String) }])
+    expect(batches.map(b => b.length)).toEqual([500, 500, 3])
+    expect(batches[0][1]).toMatchObject(['set', `trips/${data.trip.id}`, { ownerUid: 'o', memberUids: ['o'], roles: {} }])
+    expect(batches[0][2]).toEqual(['set', `trips/${data.trip.id}/people/o`, { displayName: 'Owner', photoURL: '', joinedAt: expect.any(String) }])
   })
   it('diffs only changed/new/removed rows and only permitted trip fields for editors', async () => {
     const { store, batches } = setup(), prev = defaultTrip(), next = clone(prev), id = prev.trip.id
@@ -179,7 +179,7 @@ describe('Firestore collaboration writes', () => {
     const { store, f } = setup(), data = defaultTrip(), commits = []
     data.trip.members = Array.from({ length: 1000 }, (_, i) => ({ id: `m${i}`, name: `M${i}` }))
     f.writeBatch = () => ({ set() {}, update() {}, delete() {}, commit: () => new Promise(resolve => commits.push(resolve)) })
-    const saving = store.createTrip(data, user)
+    const saving = store.saveChanges(defaultTrip(), data, 'owner', user)
     await tick(); expect(commits).toHaveLength(3)
     commits.forEach(resolve => resolve()); await saving
   })
@@ -196,11 +196,13 @@ describe('Firestore collaboration writes', () => {
   })
   it('deletes all six subcollections in chunks <=499 with trip strictly last', async () => {
     const { store, documents, batches, events } = setup()
+    documents.set('trips/t', { ownerUid: 'o', memberUids: ['o'] })
+    documents.set('tripQuota/o', { count: 1 })
     for (const name of ['members', 'claims', 'expenses', 'people', 'joins', 'invites']) for (let i = 0; i < 501; i++) documents.set(`trips/t/${name}/${i}`, {})
     await store.deleteTrip('t')
-    expect(batches.map(b => b.length)).toEqual(Array(6).fill([499, 2]).flat())
-    expect([...new Set(events.slice(0, -1).map(event => event[1].split('/')[2]))]).toEqual(['members', 'claims', 'expenses', 'people', 'joins', 'invites'])
-    expect(events.at(-1)).toEqual(['delete', 'trips/t']); expect(events).toHaveLength(3007)
+    expect(batches.map(b => b.length)).toEqual([...Array(6).fill([499, 2]).flat(), 2])
+    expect([...new Set(events.slice(0, -2).map(event => event[1].split('/')[2]))]).toEqual(['members', 'claims', 'expenses', 'people', 'joins', 'invites'])
+    expect(events.at(-1)).toEqual(['delete', 'trips/t']); expect(events).toHaveLength(3008)
   })
   it('refuses to delete anything when the signed-in user is not the owner (editors can delete rows)', async () => {
     const { f, documents, events } = setup()
@@ -215,7 +217,8 @@ describe('Firestore collaboration writes', () => {
     expect(events.at(-1)).toEqual(['delete', 'trips/t'])
   })
   it('keeps the parent when a complete server-side subcollection listing is unavailable', async () => {
-    const { store, f } = setup()
+    const { store, f, documents } = setup()
+    documents.set('trips/t', { ownerUid: 'o', memberUids: ['o'] })
     f.getDocsFromServer = vi.fn().mockRejectedValue({ code: 'unavailable' })
     await expect(store.deleteTrip('t')).rejects.toEqual({ code: 'unavailable' })
     expect(f.deleteDoc).not.toHaveBeenCalled()

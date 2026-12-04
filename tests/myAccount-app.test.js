@@ -49,7 +49,7 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
   source.setReadOnly(true)
   session.auth = { configured, user: ref(loggedIn ? { uid: 'viewer' } : null), status: ref('ready'), error: ref(''), start: vi.fn(), stop: vi.fn() }
   session.sync = { activeId: ref(cloud ? data.trip.id : ''), role: ref('viewer'), people: ref([]), myClaimId: ref(claim ? id : ''),
-    banner: ref(''), join: ref(null), trips: ref([]), status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(), useLocal: vi.fn(() => { session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
+    banner: ref(''), join: ref(null), quotaCount: ref(0), trips: ref([]), status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(), useLocal: vi.fn(() => { session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   const Panel = (await import('../src/components/MyAccountPanel.vue')).default
   Panel.render = withRender(Panel, panelSource).render
   for (const [name, raw] of [['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource]]) {

@@ -17,6 +17,7 @@
         <p v-else>{{ t(error ? 'syncError' : 'cloudHomeIntro') }}</p>
         <button v-if="error" class="min-h-11 underline" @click="$emit('retry')">{{ t('retrySync') }}</button>
         <button :disabled="busy" class="w-full min-h-12 rounded-xl bg-blue-600 px-5 py-3 disabled:opacity-50" @click="$emit('new')">{{ t('newTrip') }}</button>
+        <p v-if="quotaMessage" role="status" class="text-amber-200">{{ quotaMessage }}</p>
         <button class="min-h-11 text-sm text-blue-200 underline" @click="$emit('local')">{{ t('switchToLocal') }}</button>
         <button class="block min-h-11 text-sm text-blue-200 underline" @click="$emit('sign-out')">{{ t('signOut') }}</button>
       </template>
@@ -28,6 +29,6 @@
 import AccessScreen from './AccessScreen.vue'
 import JoinDialog from './JoinDialog.vue'
 import InAppBrowserNotice from './InAppBrowserNotice.vue'
-defineProps({ isAdmin: Boolean, pendingCount: Number, mode: String, accessStatus: String, accessError: String, join: Object, busy: Boolean, error: String, banner: String, t: Function })
+defineProps({ quotaMessage: String, isAdmin: Boolean, pendingCount: Number, mode: String, accessStatus: String, accessError: String, join: Object, busy: Boolean, error: String, banner: String, t: Function })
 defineEmits(['sign-in', 'sign-out', 'local', 'retry-join', 'new', 'retry', 'apply', 'retry-access', 'admin'])
 </script>

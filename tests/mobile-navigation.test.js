@@ -67,7 +67,7 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
   session.auth = { configured, user: ref(signedIn ? { uid: 'me', displayName: 'Vanessa', email: 'v@example.com' } : null),
     status: ref(authState), error: ref(''), start: vi.fn(), stop: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }
   session.sync = { activeId: ref(cloud ? data.trip.id : ''), role: ref(role), people: ref([]), myClaimId: ref(''),
-    removedTrip: ref(null), banner: ref(''), join: ref(null), trips: ref([{ id: data.trip.id, name: data.trip.name }, { id: 'second', name: 'Second' }]),
+    removedTrip: ref(null), banner: ref(''), join: ref(null), quotaCount: ref(0), trips: ref([{ id: data.trip.id, name: data.trip.name }, { id: 'second', name: 'Second' }]),
     status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(),
     goHome: vi.fn(() => { session.sync.removedTrip.value = null }), selectTrip: vi.fn(), newTrip: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), leave: vi.fn(), confirmJoin: vi.fn(), retryJoin: vi.fn(), closeJoin: vi.fn(), useLocal: vi.fn(() => { session.sync.removedTrip.value = null; session.sync.join.value = null; session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   for (const [path, raw] of [
@@ -447,4 +447,17 @@ describe('clear all data permissions and execution', () => {
     staleSubmit({ preventDefault() {} }); await tick()
     expect(source.members.value.some(member => member.name === 'Keep')).toBe(true)
   })
+})
+
+it.each([390, 1024])('shows 10/10 next to cloud creation controls at width %s and exempts the verified admin', async width => {
+  const s = await setup({width})
+  s.sync.trips.value = Array.from({length:10}, (_, i) => ({id:`owned-${i}`, name:`Trip ${i}`, ownerUid:'me'}))
+  await tick()
+  if (width < 768) { byLabel(t('myTrips')).props.onClick(); await tick() }
+  expect(view.text()).toContain('10/10'); expect(view.text()).toContain('請先刪除')
+  expect(buttons().find(button => view.text(button).trim() === t('newTrip')).props.disabled).toBe(true)
+  s.auth.user.value.email = 'vanessa7591@gmail.com'; s.auth.user.value.emailVerified = true
+  await tick()
+  expect(view.text()).not.toContain('10/10')
+  expect(buttons().find(button => view.text(button).trim() === t('newTrip')).props.disabled).toBe(false)
 })
