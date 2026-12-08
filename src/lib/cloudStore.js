@@ -127,15 +127,29 @@ export function createCloudStore(getClient = getFirebase) {
     if (!['owner', 'editor'].includes(role)) throw new Error('cloud/read-only')
     const { db, firestore: f } = await client(), cloud = tripToCloud(data, user.uid), parent = f.doc(db, 'trips', cloud.id)
     const previousData = previous.data || (Array.isArray(previous.trip?.members) ? previous : cloudToTrip(previous))
-    const before = tripToCloud(previousData, user.uid), changes = {}, ops = []
+    const before = tripToCloud(previousData, user.uid), changes = {}, ops = [], deletedMembers = []
     for (const key of tripFields) if (!equal(before.trip[key], cloud.trip[key])) changes[key] = cloud.trip[key]
     for (const name of ['members', 'expenses']) {
       const old = new Map(before[name].map(row => [row.id, row.data])), next = new Map(cloud[name].map(row => [row.id, row.data]))
       for (const [id, value] of next) if (!equal(old.get(id), value)) ops.push(['set', f.doc(parent, name, id), value, ...(name === 'members' ? [{ merge: true }] : [])])
-      for (const id of old.keys()) if (!next.has(id)) ops.push(['delete', f.doc(parent, name, id)])
+      for (const id of old.keys()) if (!next.has(id)) {
+        ops.push(['delete', f.doc(parent, name, id)])
+        if (name === 'members') deletedMembers.push(id)
+      }
     }
     if (ops.length || Object.keys(changes).length) ops.unshift(['update', parent, { ...changes, updatedAt: data.trip.updatedAt }])
-    return commit(f, db, ops)
+    await commit(f, db, ops)
+    // commit 會平行送出分批寫入；所有成員刪除成功後，claims delete 才符合規則。
+    for (const memberId of deletedMembers) {
+      try {
+        const claims = await f.getDocsFromServer(f.query(f.collection(parent, 'claims'), f.where('memberId', '==', memberId)))
+        const allowed = claims.docs.filter(row => role === 'owner' || row.id === user.uid)
+        await commit(f, db, allowed.map(row => ['delete', f.doc(parent, 'claims', row.id)]))
+      } catch (error) {
+        // 清理失敗不影響已完成的成員刪除；本人下次認領時仍可修復殘留紀錄。
+        console.warn('刪除成員後清理認領紀錄失敗', { tripId: cloud.id, memberId }, error)
+      }
+    }
   }
   async function ensurePerson(id, user) {
     const { db, firestore: f } = await client(), ref = f.doc(db, 'trips', id, 'people', user.uid)
@@ -216,7 +230,16 @@ export function createCloudStore(getClient = getFirebase) {
   }
   async function claimMember(id, memberId, user) {
     const { db, firestore: f } = await client(), parent = f.doc(db, 'trips', id)
-    return commit(f, db, [['set', f.doc(parent, 'claims', user.uid), { memberId, claimedAt: now() }],
+    const ref = f.doc(parent, 'claims', user.uid), claim = await f.getDocFromServer(ref)
+    if (claim.exists()) {
+      const member = await f.getDocFromServer(f.doc(parent, 'members', claim.data().memberId))
+      if (member.data()?.claimedBy === user.uid) {
+        throw Object.assign(new Error('cloud/already-claimed'), { code: 'cloud/already-claimed' })
+      }
+      // claims 不允許 update；殘留紀錄必須先以獨立批次刪除，才可重新 create。
+      await commit(f, db, [['delete', ref]])
+    }
+    return commit(f, db, [['set', ref, { memberId, claimedAt: now() }],
       ['update', f.doc(parent, 'members', memberId), { claimedBy: user.uid }]])
   }
   async function claimCleanup(f, parent, uid) {
