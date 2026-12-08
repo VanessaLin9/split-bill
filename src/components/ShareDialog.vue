@@ -9,7 +9,7 @@
       <p class="text-xs leading-relaxed text-white/60 mb-4">{{ t(role === 'editor' ? 'editorInviteScope' : 'ownerInviteScope') }}</p>
       <label class="flex flex-wrap items-center gap-3 text-sm mb-4">
         {{ t('inviteExpiry') }}
-        <AppSelect v-model="expiresInDays" :aria-label="t('inviteExpiry')" :disabled="busy" :options="[...[1, 7, 30].map(days => ({ value: days, label: days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) })), { value: null, label: t('noExpiry') }]" />
+        <AppSelect v-model="expiresInDays" @update:model-value="expiryChanged = true" :aria-label="t('inviteExpiry')" :disabled="busy && !loading" :options="[...[1, 7, 30].map(days => ({ value: days, label: days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) })), { value: null, label: t('noExpiry') }]" />
       </label>
       <div v-for="role in ['editor', 'viewer']" :key="role" class="mb-4 border border-l-4 rounded-xl p-3 space-y-3" :class="role === 'editor' ? 'border-blue-300/40 bg-blue-300/5' : 'border-slate-400/40 bg-white/5'">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -48,10 +48,10 @@
 import AppSelect from './AppSelect.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
-import { buildInviteLink } from '../lib/invite'
+import { buildInviteLink, inferInviteExpiryDays } from '../lib/invite'
 const props = defineProps({ open: Boolean, tripId: String, name: String, user: Object, role: { type: String, default: 'owner' }, people: { type: Array, default: () => [] }, store: Object, t: Function })
 defineEmits(['close'])
-const expiresInDays = ref(7), currentTime = ref(Date.now())
+const expiresInDays = ref(7), expiryChanged = ref(false), currentTime = ref(Date.now())
 let expiryTimer
 watch(() => props.open, open => {
   clearInterval(expiryTimer)
@@ -59,7 +59,7 @@ watch(() => props.open, open => {
   if (open) expiryTimer = setInterval(() => { currentTime.value = Date.now() }, 1000)
 }, { immediate: true })
 onUnmounted(() => clearInterval(expiryTimer))
-const invites = ref([]), busy = ref(false), error = ref('')
+const invites = ref([]), busy = ref(false), loading = ref(false), error = ref('')
 const panel = ref(null), confirmPanel = ref(null), confirmation = ref(null), copiedToken = ref(null)
 let copiedTimer, previousFocus, previousOverflow, confirmationFocus, scrollLocked = false
 let generation = 0
@@ -86,10 +86,18 @@ async function run(action) {
 async function load() {
   const token = ++generation, id = props.tripId
   invites.value = []; confirmation.value = null; resetCopied()
+  loading.value = props.open && canShare.value
   if (props.open && canShare.value) await run(async () => {
     const rows = await props.store.listInvites(id, props.user, props.role)
-    if (token === generation) invites.value = rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    if (token !== generation) return
+    invites.value = rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    if (!expiryChanged.value) {
+      const days = visibleInvites.value.filter(invite => !invite.revoked && !isExpired(invite))
+        .map(inferInviteExpiryDays).find(days => days !== undefined)
+      expiresInDays.value = days === undefined ? 7 : days
+    }
   })
+  if (token === generation) loading.value = false
 }
 watch(() => [props.open, props.tripId, props.role, props.user?.uid], load, { immediate: true })
 function create(role) {

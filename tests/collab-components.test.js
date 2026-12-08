@@ -67,7 +67,7 @@ describe('collaboration dialogs', () => {
     view.click(t('regenerateLink')); await tick()
     expect(store.createInvite).not.toHaveBeenCalled()
     view.click(t('confirm')); await tick()
-    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', user, ['own-editor', 'own-editor-2'], 7)
+    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', user, ['own-editor', 'own-editor-2'], null)
     view.click(t('revokeLink')); await tick()
     expect(store.revokeInvite).not.toHaveBeenCalled()
     view.click(t('confirm')); await tick()
@@ -108,7 +108,7 @@ describe('collaboration dialogs', () => {
     expect(view.find('button').map(button => button.text)).toEqual([translate('retrySync'), translate('switchToLocal')])
     view.unmount()
   })
-  it('defaults to seven days, renders expiry states, and regenerates with the selected expiry', async () => {
+  it('infers unlimited expiry, renders expiry states, and regenerates with the selected expiry', async () => {
     vi.stubGlobal('location', { origin: 'https://example.com' })
     const future = new Date(2099, 11, 8, 14, 30).getTime()
     const store = { listInvites: vi.fn().mockResolvedValue([
@@ -122,7 +122,7 @@ describe('collaboration dialogs', () => {
     const translate = key => translations.zh[key]
     const view = mount(components[0], { open: true, tripId: 't', user: { uid: 'o' }, role: 'owner', name: 'Trip', store, t: translate })
     await tick()
-    expect(view.text(selectTrigger(view))).toContain('7天')
+    expect(view.text(selectTrigger(view))).toContain('不限期')
     selectTrigger(view).props.onClick(); await tick()
     expect(view.find('li').filter(option => option.props.role === 'option').map(option => view.text(option).replace('✓', ''))).toEqual(['1天', '7天', '30天', '不限期'])
     selectTrigger(view).props.onClick(); await tick()
@@ -145,6 +145,114 @@ describe('collaboration dialogs', () => {
     expect(store.createInvite).toHaveBeenCalledTimes(2)
     expect(store.createInvite.mock.calls.at(-1)[5]).toBe(30)
     view.unmount()
+  })
+  describe('share expiry initialization', () => {
+    const invite = (days, overrides = {}) => {
+      const createdAt = '2099-12-01T00:00:00Z'
+      return { token: 'link', role: 'editor', revoked: false, createdAt,
+        expiresAt: days === null ? null : Date.parse(createdAt) + days * 86400000, ...overrides }
+    }
+    const mountShare = store => {
+      vi.stubGlobal('location', { origin: 'https://example.com' })
+      return mount(components[0], { open: true, tripId: 't', user: { uid: 'o' }, store, t })
+    }
+    it.each([null, undefined])('keeps unlimited expiry after closing and remounting (expiresAt: %s)', async expiresAt => {
+      const store = { listInvites: vi.fn().mockResolvedValue([invite(null, { expiresAt, createdAt: undefined })]) }
+      for (let visit = 0; visit < 2; visit++) {
+        const close = vi.fn(), view = mountShare(store)
+        view.state.onClose = close; await tick()
+        expect(view.text(selectTrigger(view))).toBe(t('noExpiry'))
+        view.click(t('close')); expect(close).toHaveBeenCalledOnce()
+        view.unmount()
+      }
+      expect(store.listInvites).toHaveBeenCalledTimes(2)
+    })
+    it.each([1, 7, 30])('infers %s days from the existing link timestamps', async days => {
+      const view = mountShare({ listInvites: vi.fn().mockResolvedValue([invite(days)]) })
+      await tick()
+      expect(view.text(selectTrigger(view))).toBe(days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days))
+      view.unmount()
+    })
+    it('uses the newest active link across roles when durations disagree', async () => {
+      const view = mountShare({ listInvites: vi.fn().mockResolvedValue([
+        invite(1, { token: 'older' }),
+        invite(30, { token: 'newest', role: 'viewer', createdAt: '2099-12-02T00:00:00Z', expiresAt: Date.parse('2100-01-01T00:00:00Z') }),
+        invite(null, { token: 'revoked', revoked: true, createdAt: '2099-12-03T00:00:00Z' }),
+        invite(null, { token: 'expired', expired: true, createdAt: '2099-12-04T00:00:00Z' }),
+      ]) })
+      await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', 30))
+      view.unmount()
+    })
+    it('ignores other creators\' links for editors', async () => {
+      const view = mountShare({ listInvites: vi.fn().mockResolvedValue([
+        invite(1, { token: 'own', createdBy: 'o' }),
+        invite(null, { token: 'other', createdBy: 'owner', createdAt: '2099-12-02T00:00:00Z' }),
+      ]) })
+      view.state.role = 'editor'; await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDay'))
+      expect(view.find('input')).toHaveLength(1)
+      view.unmount()
+    })
+    it.each([
+      ['missing createdAt', { createdAt: undefined }],
+      ['invalid createdAt', { createdAt: 'invalid' }],
+      ['unsupported duration', { createdAt: '2099-12-02T00:00:00Z', expiresAt: Date.parse('2099-12-04T00:00:00Z') }],
+    ])('skips an unknown duration (%s), or uses seven days when none are known', async (_, overrides) => {
+      const unknown = invite(1, { token: 'unknown', ...overrides })
+      for (const known of [[], [invite(30, { token: 'known' })]]) {
+        const view = mountShare({ listInvites: vi.fn().mockResolvedValue([...known, unknown]) })
+        await tick()
+        expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', known.length ? 30 : 7))
+        view.unmount()
+      }
+    })
+    it.each([
+      ['no links', []],
+      ['revoked links', [invite(null, { revoked: true })]],
+      ['expired links', [invite(1, { createdAt: '2000-01-01T00:00:00Z', expiresAt: Date.parse('2000-01-02T00:00:00Z') })]],
+    ])('defaults to seven days with %s', async (_, rows) => {
+      const view = mountShare({ listInvites: vi.fn().mockResolvedValue(rows) })
+      await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', 7))
+      view.unmount()
+    })
+    it.each([1, 7, 30, null])('preserves a user choice made before loading finishes (%s)', async days => {
+      let resolve
+      const store = { listInvites: vi.fn(() => new Promise(done => { resolve = done })) }
+      const view = mountShare(store)
+      const label = days === null ? t('noExpiry') : days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days)
+      expect(selectTrigger(view).props.disabled).toBe(false)
+      await selectOption(view, t('inviteExpiry'), label)
+      resolve([invite(days === null ? 1 : null)]); await tick()
+      expect(view.text(selectTrigger(view))).toBe(label)
+      view.unmount()
+    })
+    it('reinitializes on trip changes until the user makes a choice', async () => {
+      const store = { listInvites: vi.fn().mockResolvedValueOnce([invite(null)])
+        .mockResolvedValueOnce([invite(1)]).mockResolvedValueOnce([]).mockResolvedValueOnce([invite(null)]) }
+      const view = mountShare(store)
+      await tick(); expect(view.text(selectTrigger(view))).toBe(t('noExpiry'))
+      view.state.tripId = 'second'; await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDay'))
+      view.state.tripId = 'empty'; await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', 7))
+      await selectOption(view, t('inviteExpiry'), t('expiryDays').replace('{days}', 30))
+      view.state.tripId = 'third'; await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', 30))
+      view.unmount()
+    })
+    it('ignores a stale trip load after switching trips', async () => {
+      let resolveFirst
+      const store = { listInvites: vi.fn().mockImplementationOnce(() => new Promise(done => { resolveFirst = done }))
+        .mockResolvedValueOnce([invite(30)]) }
+      const view = mountShare(store)
+      view.state.tripId = 'second'; await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', 30))
+      resolveFirst([invite(null)]); await tick()
+      expect(view.text(selectTrigger(view))).toBe(t('expiryDays').replace('{days}', 30))
+      view.unmount()
+    })
   })
   it('updates a link to expired while the sharing dialog remains open', async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
@@ -183,7 +291,7 @@ describe('collaboration dialogs', () => {
     view.click(t('regenerateLink')); await tick()
     expect(store.createInvite).not.toHaveBeenCalled()
     view.click(t('confirm')); await tick()
-    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, [old.token], 7)
+    expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, [old.token], null)
     view.click(t('revokeLink')); await tick(); expect(store.revokeInvite).not.toHaveBeenCalled()
     view.click(t('confirm')); await tick(); expect(store.revokeInvite).toHaveBeenCalled()
     // With no active link, the first creation control belongs to the default editor role.
@@ -203,6 +311,10 @@ describe('collaboration dialogs', () => {
     // Creation stays disabled while the initial invite list is loading.
     expect(view.find('button').filter(button => button.text === translate('createLink')).every(button => button.props.disabled)).toBe(true)
     await tick()
+    const expiryLabel = language === 'zh' ? '新連結／重新產生效期' : 'Expiry for new / regenerated links'
+    expect(translate('inviteExpiry')).toBe(expiryLabel)
+    expect(selectTrigger(view).props['aria-label']).toBe(expiryLabel)
+    expect(view.text(view.find('label')[0])).toContain(expiryLabel)
     const buttons = view.find('button').filter(button => button.text === translate('createLink'))
     expect(buttons).toHaveLength(2)
     for (const [index, role] of ['editor', 'viewer'].entries()) {
