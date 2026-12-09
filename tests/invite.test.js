@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { makeToken, buildInviteLink, parseJoinHash } from '../src/lib/invite'
+import { makeToken, buildInviteLink, parseJoinHash, inferInviteExpiryDays } from '../src/lib/invite'
 afterEach(() => vi.unstubAllGlobals())
 it('makes distinct 256-bit url-safe tokens and requires secure randomness', () => {
   const a = makeToken(), b = makeToken()
@@ -13,6 +13,27 @@ it('builds a base-aware hash link and splits on the last dot', () => {
     .toBe(`https://host/split-bill/#join=trip.id.${token}`)
   expect(parseJoinHash(`#join=trip.id.${token}`)).toEqual({ tripId: 'trip.id', token })
   for (const hash of ['', '#other=x', '#join=', '#join=x', '#join=.abc', '#join=x.short', '#join=a/b.' + token, '#join=x.' + token + '&x=y']) expect(parseJoinHash(hash)).toBeNull()
+})
+
+it.each([1, 7, 30])('infers %s days with up to five minutes of timestamp drift', days => {
+  const createdAt = '2026-12-01T00:00:00Z'
+  for (const drift of [-300000, -120000, 0, 120000, 300000]) {
+    expect(inferInviteExpiryDays({ createdAt, expiresAt: Date.parse(createdAt) + days * 86400000 + drift })).toBe(days)
+  }
+  for (const drift of [-300001, 300001]) {
+    expect(inferInviteExpiryDays({ createdAt, expiresAt: Date.parse(createdAt) + days * 86400000 + drift })).toBeUndefined()
+  }
+})
+it('treats null or missing expiry as unlimited even without a creation date', () => {
+  expect(inferInviteExpiryDays({ expiresAt: null })).toBeNull()
+  expect(inferInviteExpiryDays({})).toBeNull()
+})
+it.each([undefined, '', 'invalid'])('cannot infer a finite duration from invalid createdAt (%s)', createdAt => {
+  expect(inferInviteExpiryDays({ createdAt, expiresAt: Date.parse('2026-12-02T00:00:00Z') })).toBeUndefined()
+})
+it.each([0, -1, 2, 365])('does not snap an unsupported duration (%s days)', days => {
+  const createdAt = '2026-12-01T00:00:00Z'
+  expect(inferInviteExpiryDays({ createdAt, expiresAt: Date.parse(createdAt) + days * 86400000 })).toBeUndefined()
 })
 
 it('expires and removes corrupt pending invites from localStorage', async () => {

@@ -13,6 +13,13 @@ export function parseJoinHash(hash) {
   return dot > 0 && /^[\w.-]+$/.test(tripId) && /^[\w-]{20,}$/.test(token) ? { tripId, token } : null
 }
 
+export function inferInviteExpiryDays(invite) {
+  if (invite.expiresAt == null) return null
+  const duration = invite.expiresAt - Date.parse(invite.createdAt)
+  // Allow up to five minutes of clock drift between creation and expiry timestamps.
+  return [1, 7, 30].find(days => Math.abs(duration - days * 86400000) <= 5 * 60000)
+}
+
 export const pendingJoinKey = 'split-bill:pending-join'
 export const pendingJoinMaxAge = 7 * 24 * 60 * 60 * 1000
 export function clearPendingInvite(storage = globalThis.localStorage) {
