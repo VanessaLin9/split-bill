@@ -1,6 +1,6 @@
 // Integration test: the REAL cloudStore client against the REAL firestore.rules in the Firebase Emulator.
 // Run with `npm run test:rules` (needs Java 11+; no Firebase login/project). Not part of `npm test`.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import * as firestore from 'firebase/firestore'
 import { readFileSync } from 'node:fs'
@@ -28,6 +28,129 @@ beforeAll(async () => {
   }
 })
 afterAll(() => env?.cleanup())
+
+describe('殘留認領修復與刪除成員清理（實際 client 與規則）', () => {
+  let data, id, ownerDb
+  const clone = value => JSON.parse(JSON.stringify(value))
+  async function readRow(name, uid) {
+    let snapshot
+    await env.withSecurityRulesDisabled(async context => {
+      snapshot = await firestore.getDocFromServer(firestore.doc(context.firestore(), 'trips', id, name, uid))
+    })
+    return snapshot
+  }
+  async function deleteMember(memberId, uid, role) {
+    const base = await stores[uid].loadTrip(id), next = clone(base.data)
+    next.trip.members = next.trip.members.filter(member => member.id !== memberId)
+    await stores[uid].saveChanges(base, next, role, users[uid])
+  }
+  beforeEach(async () => {
+    data = defaultTrip(); id = data.trip.id
+    ownerDb = env.authenticatedContext('alice', { email: users.alice.email, email_verified: true }).firestore()
+    await stores.alice.createTrip(data, users.alice)
+    const editor = await stores.alice.createInvite(id, 'editor', 'Claims', users.alice)
+    const viewer = await stores.alice.createInvite(id, 'viewer', 'Claims', users.alice)
+    await stores.bob.joinTrip(id, editor.token, users.bob)
+    await stores.carol.joinTrip(id, viewer.token, users.carol)
+  })
+  afterEach(async () => { await stores.alice.deleteTrip(id) })
+
+  it.each(['alice', 'bob', 'carol'])('成員刪除留下舊 claim 後，%s 可重新認領其他成員', async uid => {
+    const [old, next] = data.trip.members
+    await stores[uid].claimMember(id, old.id, users[uid])
+    // 模擬舊版只刪成員列，留下 claims/{uid} 的實際重現順序。
+    await firestore.deleteDoc(firestore.doc(ownerDb, 'trips', id, 'members', old.id))
+    expect((await readRow('claims', uid)).data().memberId).toBe(old.id)
+    await stores[uid].claimMember(id, next.id, users[uid])
+    expect((await readRow('claims', uid)).data().memberId).toBe(next.id)
+    expect((await readRow('members', next.id)).data().claimedBy).toBe(uid)
+  })
+  it('同一成員缺少 claimedBy 時，也能先清除殘留 claim 再認領', async () => {
+    const member = data.trip.members[0]
+    await stores.carol.claimMember(id, member.id, users.carol)
+    await env.withSecurityRulesDisabled(context => firestore.updateDoc(
+      firestore.doc(context.firestore(), 'trips', id, 'members', member.id), { claimedBy: firestore.deleteField() }))
+    await stores.carol.claimMember(id, member.id, users.carol)
+    expect((await readRow('members', member.id)).data().claimedBy).toBe('carol')
+    expect((await readRow('claims', 'carol')).data().memberId).toBe(member.id)
+  })
+  it('殘留 claim 指向別人已認領的成員時，只清除自己的紀錄', async () => {
+    const [old, next] = data.trip.members
+    await stores.bob.claimMember(id, old.id, users.bob)
+    await env.withSecurityRulesDisabled(context => firestore.setDoc(
+      firestore.doc(context.firestore(), 'trips', id, 'claims', 'carol'), { memberId: old.id, claimedAt: new Date().toISOString() }))
+    await stores.carol.claimMember(id, next.id, users.carol)
+    expect((await readRow('members', old.id)).data().claimedBy).toBe('bob')
+    expect((await readRow('claims', 'bob')).data().memberId).toBe(old.id)
+    expect((await readRow('claims', 'carol')).data().memberId).toBe(next.id)
+  })
+  it('有效認領回報 already-claimed，原有紀錄與成員保持完整', async () => {
+    const [old, next] = data.trip.members
+    await stores.alice.claimMember(id, old.id, users.alice)
+    for (const member of [old, next]) {
+      expect(await failsWith(stores.alice.claimMember(id, member.id, users.alice))).toMatchObject({ code: 'cloud/already-claimed' })
+    }
+    expect((await readRow('claims', 'alice')).data().memberId).toBe(old.id)
+    expect((await readRow('members', old.id)).data().claimedBy).toBe('alice')
+    expect((await readRow('members', next.id)).data().claimedBy).toBeUndefined()
+  })
+  it('已驗證 email 的 admin 無 access 文件仍可認領、修復殘留紀錄', async () => {
+    const admin = { ...user('claim-admin'), email: 'vanessa7591@gmail.com' }
+    const db = env.authenticatedContext(admin.uid, { email: admin.email, email_verified: true }).firestore()
+    const store = createCloudStore(async () => ({ db, auth: { currentUser: admin }, firestore }))
+    expect((await firestore.getDocFromServer(firestore.doc(db, 'access', admin.uid))).exists()).toBe(false)
+    const invite = await stores.alice.createInvite(id, 'viewer', 'Claims', users.alice)
+    await store.joinTrip(id, invite.token, admin)
+    const [old, next] = data.trip.members
+    await store.claimMember(id, old.id, admin)
+    expect((await readRow('members', old.id)).data().claimedBy).toBe(admin.uid)
+    await firestore.deleteDoc(firestore.doc(ownerDb, 'trips', id, 'members', old.id))
+    await store.claimMember(id, next.id, admin)
+    expect((await readRow('claims', admin.uid)).data().memberId).toBe(next.id)
+    expect((await readRow('members', next.id)).data().claimedBy).toBe(admin.uid)
+  })
+  it('owner 用 saveChanges 刪除別人認領的成員時清理 claim，保留其他成員認領', async () => {
+    const [removed, kept] = data.trip.members
+    await stores.bob.claimMember(id, removed.id, users.bob)
+    await stores.carol.claimMember(id, kept.id, users.carol)
+    await deleteMember(removed.id, 'alice', 'owner')
+    expect((await readRow('members', removed.id)).exists()).toBe(false)
+    expect((await readRow('claims', 'bob')).exists()).toBe(false)
+    expect((await readRow('claims', 'carol')).data().memberId).toBe(kept.id)
+  })
+  it('editor 用 saveChanges 刪除本人認領的成員時清理自己的 claim', async () => {
+    const member = data.trip.members[0]
+    await stores.bob.claimMember(id, member.id, users.bob)
+    await deleteMember(member.id, 'bob', 'editor')
+    expect((await readRow('members', member.id)).exists()).toBe(false)
+    expect((await readRow('claims', 'bob')).exists()).toBe(false)
+  })
+  it('editor 刪除別人的已認領成員仍成功，不送出無權限的 claim 刪除；本人下次認領自動修復', async () => {
+    const [removed, next] = data.trip.members
+    await stores.carol.claimMember(id, removed.id, users.carol)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await deleteMember(removed.id, 'bob', 'editor')
+      expect(warn).not.toHaveBeenCalled()
+    } finally { warn.mockRestore() }
+    expect((await readRow('members', removed.id)).exists()).toBe(false)
+    expect((await readRow('claims', 'carol')).data().memberId).toBe(removed.id)
+    await stores.carol.claimMember(id, next.id, users.carol)
+    expect((await readRow('claims', 'carol')).data().memberId).toBe(next.id)
+  })
+  it.each(['alice', 'bob'])('重設資料經 saveChanges 同步時，%s 清理規則允許的 claims', async uid => {
+    const [own, other] = data.trip.members
+    await stores.bob.claimMember(id, own.id, users.bob)
+    await stores.carol.claimMember(id, other.id, users.carol)
+    const base = await stores[uid].loadTrip(id), fresh = defaultTrip()
+    // 與 restoreDefaults 相同：保留旅程 id，所有成員換成新的 id。
+    fresh.trip.id = id
+    await stores[uid].saveChanges(base, fresh, uid === 'alice' ? 'owner' : 'editor', users[uid])
+    expect((await stores.alice.loadTrip(id)).data.trip.members.map(member => member.id).sort()).toEqual(fresh.trip.members.map(member => member.id).sort())
+    expect((await readRow('claims', 'bob')).exists()).toBe(false)
+    expect((await readRow('claims', 'carol')).exists()).toBe(uid !== 'alice')
+  })
+})
 
 describe('collaboration flow against real rules', () => {
   const data = defaultTrip()

@@ -197,6 +197,18 @@ describe('upload currency confirmation', () => {
 })
 
 describe('live subscriptions and queued edits', () => {
+  it('清除全部資料仍用原旅程 id 同步成員刪除，交由 saveChanges 清理認領', async () => {
+    const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
+    const claimed = clone(s.source.data.value)
+    claimed.trip.members[0].claimedBy = 'o'
+    s.emit(id, { data: claimed })
+    s.source.restoreDefaults(); await tick()
+    const [previous, next, role, user] = s.store.saveChanges.mock.calls[0]
+    expect(previous.trip.members[0].claimedBy).toBe('o')
+    expect(next.trip.id).toBe(id)
+    expect(next.trip.members.every(member => !previous.trip.members.some(old => old.id === member.id))).toBe(true)
+    expect(role).toBe('owner'); expect(user.uid).toBe('o')
+  })
   it('shows remote changes live and diffs each edit against the latest assembled data', async () => {
     const remote = content(), s = await setup({ remote: [remote] }), id = remote.trip.id
     const data = clone(s.source.data.value); data.trip.name = 'Remote edit'

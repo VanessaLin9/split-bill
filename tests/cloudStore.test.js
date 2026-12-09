@@ -25,13 +25,71 @@ describe('Firestore collaboration writes', () => {
     expect(batches[0][1]).toEqual(['set', `trips/${id}/members/${next.trip.members[0].id}`, { name: 'Renamed', order: 0 }, { merge: true }])
   })
   it('claims in exactly one batch containing only a claim set and member update', async () => {
-    const { store, batches, f } = setup()
+    const { store, batches, f, snap } = setup()
+    f.getDocFromServer = vi.fn(async () => snap(undefined))
     await store.claimMember('t', 'm', user)
+    expect(f.getDocFromServer).toHaveBeenCalledOnce()
+    expect(f.getDocFromServer).toHaveBeenCalledWith('trips/t/claims/o')
     expect(f.getDoc).not.toHaveBeenCalled()
     expect(batches).toEqual([[
       ['set', 'trips/t/claims/o', { memberId: 'm', claimedAt: expect.any(String) }],
       ['update', 'trips/t/members/m', { claimedBy: 'o' }],
     ]])
+  })
+  it.each([
+    ['成員已刪除', 'old', undefined],
+    ['成員缺少 claimedBy', 'old', { name: 'Old' }],
+    ['成員改由別人認領', 'old', { claimedBy: 'other' }],
+    ['同一成員缺少 claimedBy', 'm', { name: 'M' }],
+  ])('認領前先刪除殘留紀錄：%s', async (_, oldId, member) => {
+    const { store, batches, f, snap, documents } = setup()
+    documents.set('trips/t/claims/o', { memberId: oldId })
+    if (member) documents.set(`trips/t/members/${oldId}`, member)
+    f.getDocFromServer = vi.fn(async path => snap(documents.get(path)))
+    await store.claimMember('t', 'm', user)
+    expect(f.getDocFromServer.mock.calls).toEqual([['trips/t/claims/o'], [`trips/t/members/${oldId}`]])
+    expect(f.getDoc).not.toHaveBeenCalled()
+    expect(batches).toEqual([
+      [['delete', 'trips/t/claims/o']],
+      [['set', 'trips/t/claims/o', { memberId: 'm', claimedAt: expect.any(String) }],
+        ['update', 'trips/t/members/m', { claimedBy: 'o' }]],
+    ])
+  })
+  it.each(['m', 'other'])('保留有效認領，嘗試認領 %s 時回報明確錯誤', async target => {
+    const { store, documents, batches } = setup()
+    documents.set('trips/t/claims/o', { memberId: 'm' })
+    documents.set('trips/t/members/m', { claimedBy: 'o' })
+    await expect(store.claimMember('t', target, user)).rejects.toMatchObject({ code: 'cloud/already-claimed' })
+    expect(batches).toEqual([])
+  })
+  it.each(['claim-read', 'member-read', 'delete'])('認領前 %s 失敗時保留錯誤，不送出新認領', async failure => {
+    const { store, documents, batches, f } = setup(), error = { code: 'unavailable' }
+    documents.set('trips/t/claims/o', { memberId: 'old' })
+    if (failure === 'claim-read') f.getDocFromServer.mockRejectedValueOnce(error)
+    if (failure === 'member-read') f.getDocFromServer.mockImplementation(async path => {
+      if (path.includes('/members/')) throw error
+      return { exists: () => true, data: () => ({ memberId: 'old' }) }
+    })
+    if (failure === 'delete') vi.spyOn(f, 'writeBatch').mockImplementation(() => ({ delete: vi.fn(), commit: vi.fn().mockRejectedValue(error) }))
+    await expect(store.claimMember('t', 'm', user)).rejects.toBe(error)
+    expect(batches).toEqual([])
+  })
+  it('等待殘留紀錄刪除成功，才送出認領批次', async () => {
+    const { store, documents, f, batches } = setup()
+    documents.set('trips/t/claims/o', { memberId: 'old' })
+    let finish
+    const deleted = new Promise(resolve => { finish = resolve }), original = f.writeBatch
+    const writes = vi.spyOn(f, 'writeBatch').mockImplementation(() => {
+      const batch = original(), commit = batch.commit
+      batch.commit = async () => { await deleted; return commit() }
+      return batch
+    })
+    const claiming = store.claimMember('t', 'm', user)
+    await tick()
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(batches).toEqual([])
+    finish(); await claiming
+    expect(batches).toHaveLength(2)
   })
   it.each(['o', 'another-account'])('unclaims self/owner-cleared account %s atomically', async uid => {
     const { store, documents, batches, f } = setup()
@@ -133,6 +191,83 @@ describe('Firestore collaboration writes', () => {
     const next = clone(prev); next.trip.expenses[0].description = 'new'
     await store.saveChanges(prev, next, 'editor', user)
     expect(batches.flat().filter(op => op[1].includes('/expenses/')).map(op => op[1])).toEqual([`trips/${prev.trip.id}/expenses/e1`])
+  })
+  it.each(['owner', 'editor'])('saveChanges 刪除成員後只清理 %s 有權限刪除的 claims', async role => {
+    const { store, documents, batches, f } = setup(), prev = defaultTrip(), next = clone(prev), id = prev.trip.id
+    const removed = next.trip.members.pop(), kept = next.trip.members[0]
+    // previous 沒有 claimedBy；用伺服器查詢找出所有指向已刪成員的紀錄。
+    for (const uid of ['o', 'other']) documents.set(`trips/${id}/claims/${uid}`, { memberId: removed.id })
+    documents.set(`trips/${id}/claims/kept`, { memberId: kept.id })
+    f.getDocsFromServer = vi.fn(f.getDocs)
+    await store.saveChanges(prev, next, role, user)
+    expect(f.getDocsFromServer).toHaveBeenCalledOnce()
+    expect(f.getDocsFromServer).toHaveBeenCalledWith([`trips/${id}/claims`, ['memberId', '==', removed.id]])
+    expect(batches[0]).toContainEqual(['delete', `trips/${id}/members/${removed.id}`])
+    expect(batches[1]).toEqual((role === 'owner' ? ['o', 'other'] : ['o']).map(uid => ['delete', `trips/${id}/claims/${uid}`]))
+  })
+  it('沒有刪除成員時不查 claims', async () => {
+    const { store, f } = setup(), prev = defaultTrip(), next = clone(prev)
+    next.trip.members[0].name = 'Rename'
+    await store.saveChanges(prev, next, 'owner', user)
+    await store.saveChanges(next, next, 'owner', user)
+    expect(f.getDocsFromServer).not.toHaveBeenCalled()
+  })
+  it('等待所有分批成員寫入成功後才查詢、清理 claims', async () => {
+    const { store, documents, f, batches } = setup(), prev = defaultTrip()
+    prev.trip.members = Array.from({ length: 501 }, (_, i) => ({ id: `m${i}`, name: `M${i}` }))
+    const next = clone(prev), removed = next.trip.members.pop(), id = prev.trip.id
+    next.trip.members.forEach(member => { member.name += ' renamed' })
+    documents.set(`trips/${id}/claims/o`, { memberId: removed.id })
+    const finishes = [], original = f.writeBatch
+    vi.spyOn(f, 'writeBatch').mockImplementation(() => {
+      const batch = original(), commit = batch.commit
+      if (finishes.length < 2) {
+        const pending = new Promise(resolve => { finishes.push(resolve) })
+        batch.commit = async () => { await pending; return commit() }
+      }
+      return batch
+    })
+    const saving = store.saveChanges(prev, next, 'owner', user)
+    await tick()
+    expect(finishes).toHaveLength(2)
+    expect(f.getDocsFromServer).not.toHaveBeenCalled()
+    finishes[0](); await tick()
+    expect(f.getDocsFromServer).not.toHaveBeenCalled()
+    finishes[1](); await saving
+    expect(batches.map(batch => batch.length)).toEqual([500, 2, 1])
+    expect(batches[1]).toContainEqual(['delete', `trips/${id}/members/${removed.id}`])
+    expect(batches[2]).toEqual([['delete', `trips/${id}/claims/o`]])
+  })
+  it.each(['query', 'delete'])('清理 claims 的 %s 失敗不影響成員刪除，會記錄警告並繼續清理其他成員', async failure => {
+    const { store, documents, f, batches } = setup(), prev = defaultTrip(), next = clone(prev), id = prev.trip.id
+    const [first, second] = next.trip.members.splice(0, 2), error = { code: 'permission-denied' }
+    documents.set(`trips/${id}/claims/o`, { memberId: first.id })
+    documents.set(`trips/${id}/claims/other`, { memberId: second.id })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    if (failure === 'query') f.getDocsFromServer.mockRejectedValueOnce(error)
+    else {
+      const original = f.writeBatch
+      let calls = 0
+      vi.spyOn(f, 'writeBatch').mockImplementation(() => {
+        const batch = original()
+        if (++calls === 2) batch.commit = vi.fn().mockRejectedValue(error)
+        return batch
+      })
+    }
+    try {
+      await expect(store.saveChanges(prev, next, 'owner', user)).resolves.toBeUndefined()
+      for (const member of [first, second]) expect(batches[0]).toContainEqual(['delete', `trips/${id}/members/${member.id}`])
+      expect(batches.at(-1)).toEqual([['delete', `trips/${id}/claims/other`]])
+      expect(warn).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledWith('刪除成員後清理認領紀錄失敗', { tripId: id, memberId: first.id }, error)
+    } finally { warn.mockRestore() }
+  })
+  it('成員刪除失敗時回報錯誤，不執行 claims 清理', async () => {
+    const { store, f } = setup(), prev = defaultTrip(), next = clone(prev), error = { code: 'permission-denied' }
+    next.trip.members.pop()
+    vi.spyOn(f, 'writeBatch').mockImplementation(() => ({ update: vi.fn(), delete: vi.fn(), commit: vi.fn().mockRejectedValue(error) }))
+    await expect(store.saveChanges(prev, next, 'owner', user)).rejects.toBe(error)
+    expect(f.getDocsFromServer).not.toHaveBeenCalled()
   })
   it.each(['viewer', 'editor'])('joins using exactly three ops with invite role %s', async role => {
     const { store, documents, batches } = setup()
