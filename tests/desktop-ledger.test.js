@@ -24,6 +24,9 @@ import settlementSource from '../src/components/SettlementPanel.vue?raw'
 import headerSource from '../src/components/MobileHeader.vue?raw'
 import accessSource from '../src/components/AccessScreen.vue?raw'
 import bannerSource from '../src/components/AccessBanner.vue?raw'
+import entryCardSource from '../src/components/EntryCard.vue?raw'
+import joinSource from '../src/components/JoinDialog.vue?raw'
+import noticeSource from '../src/components/InAppBrowserNotice.vue?raw'
 
 const styleSource = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
 
@@ -70,6 +73,7 @@ async function setup({ readOnly = false, width = 1280, signedIn = true, cloud = 
     ['MembersPanel', membersSource], ['MyAccountPanel', mineSource], ['OfficialRates', ratesSource], ['ToastHost', toastSource],
     ['EntryPage', entrySource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource], ['SettlementPanel', settlementSource],
     ['MobileHeader', headerSource], ['AccessScreen', accessSource], ['AccessBanner', bannerSource],
+    ['EntryCard', entryCardSource], ['JoinDialog', joinSource], ['InAppBrowserNotice', noticeSource],
   ]) {
     const component = (await import(`../src/components/${name}.vue`)).default
     component.render = withRender(component, raw).render

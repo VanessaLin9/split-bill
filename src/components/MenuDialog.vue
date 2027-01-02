@@ -17,6 +17,7 @@
 </template>
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { isComposeKey, trapDialogFocus } from './dialogFocus'
 defineProps({ title: String, t: Function, contained: Boolean, wide: Boolean })
 const emit = defineEmits(['close'])
 const panel = ref(null)
@@ -45,18 +46,11 @@ onUnmounted(() => {
   previousFocus?.focus?.()
 })
 function onEsc(event) {
-  if (event.isComposing || event.keyCode === 229) return
+  if (isComposeKey(event)) return
   emit('close')
 }
 function trapFocus(event) {
-  const controls = panel.value.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), [href]')
-  if (!controls.length) { event.preventDefault(); return }
-  const first = controls[0], last = controls[controls.length - 1]
-  if (event.shiftKey && [first, panel.value].includes(document.activeElement)) {
-    event.preventDefault(); last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault(); first.focus()
-  }
+  trapDialogFocus(event, panel.value)
 }
 </script>
 <style scoped>

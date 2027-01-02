@@ -9,6 +9,8 @@ import Ticket from '../../src/components/Ticket.vue'
 import ticketSource from '../../src/components/Ticket.vue?raw'
 import MemberPickRow from '../../src/components/MemberPickRow.vue'
 import pickSource from '../../src/components/MemberPickRow.vue?raw'
+import EntryCard from '../../src/components/EntryCard.vue'
+import entryCardSource from '../../src/components/EntryCard.vue?raw'
 
 // Vitest compiles SFCs for SSR; compile the same template for interaction tests.
 export function withRender(component, source) {
@@ -24,6 +26,7 @@ export function mount(component, props = {}) {
   MemberCircle.render = withRender(MemberCircle, circleSource).render
   Ticket.render = withRender(Ticket, ticketSource).render
   MemberPickRow.render = withRender(MemberPickRow, pickSource).render
+  EntryCard.render = withRender(EntryCard, entryCardSource).render
   const body = node('body')
   const renderer = Vue.createRenderer({
     querySelector: selector => selector === 'body' ? body : null,

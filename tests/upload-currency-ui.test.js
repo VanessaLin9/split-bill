@@ -34,7 +34,8 @@ describe('upload currency UI', () => {
     expect(view.find('button').some(b => b.props['aria-label'] === t('close'))).toBe(true)
     expect(button('uploadConfirm').props.disabled).toBe(false)
     const panel = view.find('section')[0]
-    expect(panel.props.class).toContain('overflow-y-auto'); expect(panel.props.class).toContain('max-h-')
+    expect(panel.props.class).toContain('overflow-hidden'); expect(panel.props.class).toContain('max-h-')
+    expect(view.find('div').some(el => String(el.props.class || '').includes('dialog-scroll'))).toBe(true)
     expect(button('uploadConfirm').props.class).toContain('min-h-11')
   })
   it('falls back to TWD for unknown-only/empty trips and uses base snapshots without mutating local data', () => {

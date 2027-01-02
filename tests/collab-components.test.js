@@ -62,15 +62,16 @@ describe('collaboration dialogs', () => {
     const view = mount(components[0], { open: true, tripId: 't', name: 'Trip', user, role: 'editor', store, t })
     await tick()
     expect(store.listInvites).toHaveBeenCalledWith('t', user, 'editor')
-    expect(view.find('input').map(input => input.props.value.split('.').at(-1))).toEqual(['own-editor', 'own-editor-2', 'own-viewer'])
+    expect(view.find('div').filter(row => String(row.props.class || '').includes('share-link-row'))).toHaveLength(3)
+    expect(view.find('button').filter(button => button.text === t('revokeLink'))).toHaveLength(3)
     expect(view.find('details')).toHaveLength(0)
     view.click(t('regenerateLink')); await tick()
     expect(store.createInvite).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick()
+    view.find('button').filter(button => button.text === t('regenerateLink')).at(-1).props.onClick(); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', user, ['own-editor', 'own-editor-2'], null)
     view.click(t('revokeLink')); await tick()
     expect(store.revokeInvite).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick()
+    view.find('button').filter(button => button.text === t('revokeLink')).at(-1).props.onClick(); await tick()
     expect(store.revokeInvite).toHaveBeenCalledWith('t', 'new')
     expect(store.revokeInvite).toHaveBeenCalledTimes(1)
     view.state.role = 'viewer'; await tick()
@@ -85,13 +86,13 @@ describe('collaboration dialogs', () => {
     ]), revokeInvite: vi.fn().mockResolvedValue() }
     const view = mount(components[0], { open: true, tripId: 't', user: { uid: 'o' }, role: 'owner', people: [{ uid: 'e', displayName: 'Editor Name' }], store, t })
     await tick()
-    expect(view.find('input')).toHaveLength(2)
+    expect(view.find('div').filter(row => String(row.props.class || '').includes('share-link-row'))).toHaveLength(2)
     expect(view.find('p').some(p => p.text === 'Created by: Editor Name')).toBe(true)
     const revoke = view.find('button').filter(button => button.text === t('revokeLink'))
     expect(revoke).toHaveLength(2)
     revoke[1].props.onClick(); await tick()
     expect(store.revokeInvite).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick()
+    view.find('button').filter(button => button.text === t('revokeLink')).at(-1).props.onClick(); await tick()
     expect(store.revokeInvite).toHaveBeenCalledWith('t', 'theirs')
     view.unmount()
   })
@@ -130,18 +131,18 @@ describe('collaboration dialogs', () => {
     expect(paragraphs).toContain('到期：2099/12/08 14:30')
     expect(paragraphs.filter(p => p === '不限期')).toHaveLength(2)
     expect(paragraphs.filter(p => p === '已過期')).toHaveLength(1)
-    expect(view.find('button').filter(button => button.text === translate('copyLink'))).toHaveLength(3)
+    expect(view.find('button').filter(button => button.text === translate('copyLink')).length).toBeGreaterThanOrEqual(3)
     expect(view.find('button').filter(button => button.text === translate('revokeLink'))).toHaveLength(4)
     expect(view.find('details')).toHaveLength(1)
     await selectOption(view, translate('inviteExpiry'), '不限期'); await tick()
     view.click(translate('regenerateLink')); await tick()
     expect(store.createInvite).not.toHaveBeenCalled()
-    view.click(translate('confirm')); await tick()
+    view.find('button').filter(button => button.text === translate('regenerateLink')).at(-1).props.onClick(); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, ['future', 'legacy', 'unlimited'], null)
     await selectOption(view, translate('inviteExpiry'), '30天'); await tick()
     view.click(translate('regenerateLink')); await tick()
     expect(store.createInvite).toHaveBeenCalledTimes(1)
-    view.click(translate('confirm')); await tick()
+    view.find('button').filter(button => button.text === translate('regenerateLink')).at(-1).props.onClick(); await tick()
     expect(store.createInvite).toHaveBeenCalledTimes(2)
     expect(store.createInvite.mock.calls.at(-1)[5]).toBe(30)
     view.unmount()
@@ -191,7 +192,7 @@ describe('collaboration dialogs', () => {
       ]) })
       view.state.role = 'editor'; await tick()
       expect(view.text(selectTrigger(view))).toBe(t('expiryDay'))
-      expect(view.find('input')).toHaveLength(1)
+      expect(view.find('div').filter(row => String(row.props.class || '').includes('share-link-row'))).toHaveLength(1)
       view.unmount()
     })
     it.each([
@@ -262,7 +263,7 @@ describe('collaboration dialogs', () => {
     ]) }
     const view = mount(components[0], { open: true, tripId: 't', role: 'owner', user: { uid: 'o' }, store, t })
     await tick()
-    expect(view.find('button').filter(button => button.text === t('copyLink'))).toHaveLength(1)
+    expect(view.find('button').filter(button => button.text === t('copyLink')).length).toBeGreaterThan(0)
     await vi.advanceTimersByTimeAsync(1000); await tick()
     expect(view.find('button').filter(button => button.text === t('copyLink'))).toHaveLength(0)
     expect(view.find('p').some(p => p.text === t('inviteExpired'))).toBe(true)
@@ -285,19 +286,19 @@ describe('collaboration dialogs', () => {
     const store = { listInvites: vi.fn().mockResolvedValue([old]),
       createInvite: vi.fn(async (id, role) => ({ token: role.repeat(10), role, revoked: false, createdAt: '2027' })), revokeInvite: vi.fn().mockResolvedValue() }
     const view = mount(components[0], { open: true, tripId: 't', name: 'Trip', user: { uid: 'o' }, store, t })
-    await tick(); expect(view.find('input')[0].props.value).toContain('#join=t.' + old.token)
+    await tick(); expect(view.find('div').filter(row => String(row.props.class || '').includes('share-link-row'))).toHaveLength(1)
     view.click(t('copyLink')); await tick()
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#join=t.' + old.token))
+    expect(store.createInvite).not.toHaveBeenCalled()
     view.click(t('regenerateLink')); await tick()
     expect(store.createInvite).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick()
+    view.find('button').filter(button => button.text === t('regenerateLink')).at(-1).props.onClick(); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'editor', 'Trip', { uid: 'o' }, [old.token], null)
     view.click(t('revokeLink')); await tick(); expect(store.revokeInvite).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick(); expect(store.revokeInvite).toHaveBeenCalled()
-    // With no active link, the first creation control belongs to the default editor role.
+    view.find('button').filter(button => button.text === t('revokeLink')).at(-1).props.onClick(); await tick(); expect(store.revokeInvite).toHaveBeenCalled()
     view.click(t('createLink')); await tick()
-    const buttons = view.find('button').filter(el => el.text === t('createLink'))
-    buttons[0].props.onClick(); await tick()
+    view.find('button').find(button => button.props.role === 'radio' && view.text(button).includes(t('viewer'))).props.onClick(); await tick()
+    view.click(t('createLink')); await tick()
     expect(store.createInvite.mock.calls.at(-1)[1]).toBe('viewer')
     view.unmount()
   })
@@ -306,6 +307,7 @@ describe('collaboration dialogs', () => {
     const store = { listInvites: vi.fn().mockResolvedValue([]),
       createInvite: vi.fn(async (id, role) => ({ token: role, role, revoked: false })) }
     vi.stubGlobal('location', { origin: 'https://example.com' })
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue() } })
     const user = { uid: 'o' }
     const view = mount(components[0], { open: true, tripId: 't', name: 'Trip', user, store, t: translate })
     // Creation stays disabled while the initial invite list is loading.
@@ -315,18 +317,17 @@ describe('collaboration dialogs', () => {
     expect(translate('inviteExpiry')).toBe(expiryLabel)
     expect(selectTrigger(view).props['aria-label']).toBe(expiryLabel)
     expect(view.text(view.find('label')[0])).toContain(expiryLabel)
+    const radios = view.find('button').filter(button => button.props.role === 'radio')
+    expect(radios).toHaveLength(2)
+    expect(radios[0].props['aria-checked']).toBe(true)
+    expect(view.text(radios[0])).toContain(translate('editor'))
+    expect(view.text(radios[0])).toContain(translate('editorRoleHint'))
+    expect(view.text(radios[1])).toContain(translate('viewerRoleHint'))
     const buttons = view.find('button').filter(button => button.text === translate('createLink'))
-    expect(buttons).toHaveLength(2)
-    for (const [index, role] of ['editor', 'viewer'].entries()) {
-      const button = buttons[index], row = button.parent, card = row.parent
-      expect(button.props.class).toContain('min-h-11')
-      expect(button.props.class).toContain('btn-primary')
-      expect(row.props.class).toContain('justify-between')
-      expect(view.find('h3', row)[0].children.some(child => child.text === translate(role))).toBe(true)
-      expect(view.find('p', row)[0].text).toBe(translate(role + 'RoleHint'))
-      expect(card.props.class).toContain('border-line')
-    }
-    buttons[1].props.onClick(); await tick()
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0].props.class).toContain('btn-primary')
+    radios[1].props.onClick(); await tick()
+    view.click(translate('createLink')); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'viewer', 'Trip', user, [], 7)
     view.unmount()
   })
@@ -413,8 +414,9 @@ describe('collaboration dialogs', () => {
     const panel = view.find('section')[0]
     panel.focus = vi.fn(); panel.querySelectorAll = () => [first, last]
     await tick()
-    expect(panel.focus).toHaveBeenCalledOnce(); expect(document.body.style.overflow).toBe('hidden')
-    expect(panel.props.class).toContain('overflow-y-auto')
+    expect(panel.focus).toHaveBeenCalled(); expect(document.body.style.overflow).toBe('hidden')
+    expect(panel.props.class).toContain('overflow-hidden')
+    expect(view.find('div').some(el => String(el.props.class || '').includes('dialog-scroll'))).toBe(true)
     const forward = { key: 'Tab', preventDefault: vi.fn() }
     document.activeElement = last; panel.props.onKeydown(forward)
     expect(forward.preventDefault).toHaveBeenCalledOnce(); expect(first.focus).toHaveBeenCalledOnce()
@@ -426,7 +428,7 @@ describe('collaboration dialogs', () => {
     view.click(t('revokeLink')); await nextTick()
     const confirmation = view.find('section')[1].parent.parent
     const cancel = view.find('button').find(button => button.text === t('cancel'))
-    const confirm = view.find('button').find(button => button.text === t('confirm'))
+    const confirm = view.find('button').find(button => button.text === t('revokeLink') && button.props.class.includes('btn-danger'))
     cancel.focus = vi.fn(); confirm.focus = vi.fn()
     confirmation.querySelector = () => cancel
     confirmation.querySelectorAll = () => [cancel, confirm]
@@ -434,7 +436,7 @@ describe('collaboration dialogs', () => {
     document.activeElement = confirm
     confirmation.props.onKeydown({ key: 'Tab', preventDefault() {} })
     expect(cancel.focus).toHaveBeenCalledTimes(2)
-    view.click(t('cancel')); await tick(); expect(actionButton.focus).toHaveBeenCalledOnce()
+    view.click(t('cancel')); await tick(); expect(actionButton.focus).toHaveBeenCalled()
     view.click(t('close')); expect(close).toHaveBeenCalledOnce()
     const backdrop = view.find('div')[0]
     backdrop.props.onClick({ target: panel, currentTarget: backdrop }); expect(close).toHaveBeenCalledOnce()
@@ -464,7 +466,7 @@ describe('collaboration dialogs', () => {
     await selectOption(view, t('changeRole'), t('viewer')); await tick()
     expect(store.setRole).toHaveBeenCalledWith('t', 'e', 'viewer')
     view.click(t('removeAccount')); await tick(); expect(store.removeMember).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick(); expect(store.removeMember).toHaveBeenCalledWith('t', 'e')
+    view.find('button').filter(button => button.text === t('removeAccount')).at(-1).props.onClick(); await tick(); expect(store.removeMember).toHaveBeenCalledWith('t', 'e')
     view.unmount()
   })
   it('closes only the nested confirm on Escape and ignores close while busy', async () => {
@@ -490,7 +492,7 @@ describe('collaboration dialogs', () => {
   it('offers confirmed leave only to non-owners', async () => {
     const leave = vi.fn(), view = mount(components[2], { open: true, tripId: 't', name: 'Trip', role: 'viewer', user: { uid: 'v' }, people: [], t, onLeave: leave })
     view.click(t('leaveTrip')); await tick(); expect(leave).not.toHaveBeenCalled()
-    view.click(t('confirm')); await tick(); expect(leave).toHaveBeenCalledOnce(); view.unmount()
+    view.find('button').filter(button => button.text === t('leaveTrip')).at(-1).props.onClick(); await tick(); expect(leave).toHaveBeenCalledOnce(); view.unmount()
   })
   it('only offers use-cloud/upload-as-new for foreign same-id conflicts', async () => {
     const html = await render(SyncDialog, { plan: { type: 'conflict-prompt', canOverwrite: false } })

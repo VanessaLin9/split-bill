@@ -1,49 +1,58 @@
 <template>
-  <div v-if="open && canShare" class="dialog-overlay z-50" @click.self="$emit('close')" @keydown.esc.stop="$emit('close')">
-    <section ref="panel" role="dialog" aria-modal="true" :aria-label="t('shareTrip')" tabindex="-1" class="share-panel dialog-panel overflow-y-auto" @keydown.tab="trapFocus($event, panel)">
-      <div class="flex items-start justify-between gap-3 mb-4">
-        <h2 class="min-w-0 break-words text-lg font-semibold text-ink">{{ t('shareTrip') }} · {{ name || t('untitled') }}</h2>
-        <button type="button" class="dialog-close" :aria-label="t('close')" @click="$emit('close')">
+  <div v-if="open && canShare" class="dialog-overlay z-50" @click.self="close" @keydown.esc.stop="onEsc">
+    <section ref="panel" role="dialog" aria-modal="true" :aria-label="t('shareTrip')" tabindex="-1" class="share-panel dialog-panel flex flex-col overflow-hidden" @keydown.tab="trapFocus($event, panel)">
+      <div class="mb-3 flex shrink-0 items-center justify-between gap-3">
+        <h2 class="min-w-0 break-words text-lg font-semibold text-ink">{{ t('shareTrip') }}</h2>
+        <button type="button" class="dialog-close" :aria-label="t('close')" @click="close">
           <span aria-hidden="true">×</span>
           <span class="sr-only">{{ t('close') }}</span>
         </button>
       </div>
-      <p class="text-sm leading-relaxed text-mute mb-3">{{ t('inviteNotice') }}</p>
-      <p class="text-xs leading-relaxed text-mute mb-4">{{ t(role === 'editor' ? 'editorInviteScope' : 'ownerInviteScope') }}</p>
-      <label class="flex flex-wrap items-center gap-3 text-sm mb-4">
-        {{ t('inviteExpiry') }}
-        <AppSelect v-model="expiresInDays" @update:model-value="expiryChanged = true" :aria-label="t('inviteExpiry')" :disabled="busy && !loading" :options="[...[1, 7, 30].map(days => ({ value: days, label: days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) })), { value: null, label: t('noExpiry') }]" />
-      </label>
-      <div v-for="role in ['editor', 'viewer']" :key="role" class="mb-4 border border-l-4 rounded-xl p-3 space-y-3 border-line bg-soft">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0">
-            <h3 class="flex items-center gap-2 font-semibold text-ink"><span aria-hidden="true">{{ role === 'editor' ? '✎' : '◉' }}</span>{{ t(role) }}</h3>
-            <p class="mt-1 text-xs text-mute">{{ t(role === 'editor' ? 'editorRoleHint' : 'viewerRoleHint') }}</p>
+      <div class="dialog-scroll">
+        <div class="share-roles mb-4" role="radiogroup" :aria-label="t('shareTrip')" @keydown="onRoleKey">
+          <button v-for="role in ['editor', 'viewer']" :key="role" :ref="el => bindRole(role, el)" type="button" class="share-role" role="radio"
+            :aria-checked="selectedRole === role" :tabindex="selectedRole === role ? 0 : -1" :disabled="busy && !loading"
+            @click="selectedRole = role">
+            <span>{{ t(role) }}</span>
+            <span class="share-role-hint">{{ t(role === 'editor' ? 'editorRoleHint' : 'viewerRoleHint') }}</span>
+          </button>
+        </div>
+        <label class="mb-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+          {{ t('inviteExpiry') }}
+          <AppSelect v-model="expiresInDays" @update:model-value="expiryChanged = true" :aria-label="t('inviteExpiry')" :disabled="busy && !loading" :options="[...[1, 7, 30].map(days => ({ value: days, label: days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) })), { value: null, label: t('noExpiry') }]" />
+        </label>
+        <button type="button" class="btn btn-primary mb-4 w-full" :disabled="busy || loading" @click="primaryAction">{{ primaryLabel }}</button>
+        <div v-if="manualLink" class="mb-4 space-y-2">
+          <p role="alert" class="text-sm text-danger">{{ t('copyManual') }}</p>
+          <input readonly :aria-label="t('copyLink')" :value="manualLink" class="field-soft text-xs" @focus="$event.target.select()" />
+        </div>
+        <div class="mobile-ticket-cut" aria-hidden="true"></div>
+        <div v-for="invite in listedInvites" :key="invite.token" class="share-link-row" :class="isExpired(invite) ? 'text-mute' : 'text-ink'">
+          <div class="share-link-text">
+            <p class="font-semibold break-words">{{ t(invite.role) }}</p>
+            <p v-if="invite.createdBy" class="text-xs text-mute break-words">{{ t('createdBy') }}: {{ creator(invite.createdBy) }}</p>
+            <p class="text-xs text-mute">{{ expiryLabel(invite) }}</p>
           </div>
-          <button v-if="!active(role).length" :disabled="busy" class="btn btn-primary min-h-11 ml-auto text-sm" @click="create(role)">{{ t('createLink') }}</button>
+          <div class="share-link-actions">
+            <button v-if="!isExpired(invite)" type="button" :disabled="busy" class="btn btn-text text-sm" @click="copy(invite.token)">{{ t(copiedToken === invite.token ? 'copiedInline' : 'copyLink') }}</button>
+            <template v-if="canManage(invite)">
+              <button type="button" :disabled="busy" class="btn btn-text text-sm" @click="requestConfirmation('regenerate', invite)">{{ t('regenerateLink') }}</button>
+              <button type="button" :disabled="busy" class="btn btn-text text-sm text-danger" @click="requestConfirmation('revoke', invite)">{{ t('revokeLink') }}</button>
+            </template>
+          </div>
         </div>
-        <div v-for="invite in active(role)" :key="invite.token" class="space-y-2 border-t border-line pt-3" :class="isExpired(invite) ? 'text-mute' : 'text-ink'">
-          <p v-if="invite.createdBy && invite.createdBy !== user?.uid" class="text-xs text-mute">{{ t('createdBy') }}: {{ creator(invite.createdBy) }}</p>
-          <input readonly :aria-label="t(role)" :value="link(invite.token)" class="field text-xs" @focus="$event.target.select()" />
-          <p class="text-xs text-mute">{{ expiryLabel(invite) }}</p>
-          <button v-if="!isExpired(invite)" :disabled="busy" class="btn btn-primary min-h-11 w-full text-sm" @click="copy(invite.token)">{{ t(copiedToken === invite.token ? 'copiedInline' : 'copyLink') }}</button>
-          <template v-if="canManage(invite)">
-            <div class="flex flex-wrap gap-2 text-sm">
-              <button :disabled="busy" class="btn btn-danger" @click="requestConfirmation('revoke', invite)">{{ t('revokeLink') }}</button>
-              <button :disabled="busy" class="btn btn-secondary" @click="requestConfirmation('regenerate', invite)">{{ t('regenerateLink') }}</button>
-            </div>
-            <p class="text-xs leading-relaxed text-mute">{{ t('revokeLinkHint') }}</p>
-          </template>
-        </div>
+        <p v-if="listedInvites.some(canManage)" class="mt-1 mb-3 text-xs leading-relaxed text-mute">{{ t('revokeLinkHint') }}</p>
+        <details v-if="visibleInvites.some(invite => invite.revoked)" class="text-xs text-mute mb-4">
+          <summary class="min-h-11 cursor-pointer py-3">{{ t('revokedLinks') }}</summary>
+          <p v-for="invite in visibleInvites.filter(invite => invite.revoked)" :key="invite.token" class="break-all py-1">{{ t(invite.role) }} · {{ invite.token }}<span v-if="invite.createdBy && invite.createdBy !== user?.uid"> · {{ t('createdBy') }}: {{ creator(invite.createdBy) }}</span></p>
+        </details>
+        <p class="text-sm leading-relaxed text-mute mb-3">{{ t('inviteNotice') }}</p>
+        <p class="text-xs leading-relaxed text-mute mb-4">{{ t(role === 'editor' ? 'editorInviteScope' : 'ownerInviteScope') }}</p>
+        <p v-if="error" role="alert" class="mb-4 text-danger">{{ error }}</p>
       </div>
-      <details v-if="visibleInvites.some(invite => invite.revoked)" class="text-xs text-mute mb-4">
-        <summary class="min-h-11 cursor-pointer py-3">{{ t('revokedLinks') }}</summary>
-        <p v-for="invite in visibleInvites.filter(invite => invite.revoked)" :key="invite.token" class="break-all py-1">{{ t(invite.role) }} · {{ invite.token }}<span v-if="invite.createdBy && invite.createdBy !== user?.uid"> · {{ t('createdBy') }}: {{ creator(invite.createdBy) }}</span></p>
-      </details>
-      <p v-if="error" role="alert" class="mb-4 text-danger">{{ error }}</p>
     </section>
     <div v-if="confirmation" ref="confirmPanel" @click="dismissConfirmation" @keydown="confirmationKeydown">
-      <ConfirmDialog :open="true" :title="t(confirmation.type === 'revoke' ? 'revokeLink' : 'regenerateLink')" :message="t(confirmation.type === 'revoke' ? 'revokeLinkConfirm' : 'regenerateLinkConfirm')" :busy="busy" :t="t" @cancel="confirmation = null" @confirm="confirmAction" />
+      <ConfirmDialog :open="true" :title="t(confirmation.type === 'revoke' ? 'revokeLink' : 'regenerateLink')" :message="t(confirmation.type === 'revoke' ? 'revokeLinkConfirm' : 'regenerateLinkConfirm')" :confirm-label="t(confirmation.type === 'revoke' ? 'revokeLink' : 'regenerateLink')" :busy="busy" :error="error" :t="t" @cancel="cancelConfirmation" @confirm="confirmAction" />
     </div>
   </div>
 </template>
@@ -51,10 +60,11 @@
 import AppSelect from './AppSelect.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import ConfirmDialog from './ConfirmDialog.vue'
+import { isComposeKey, restoreDialogFocus, trapDialogFocus } from './dialogFocus'
 import { buildInviteLink, inferInviteExpiryDays } from '../lib/invite'
 const props = defineProps({ open: Boolean, tripId: String, name: String, user: Object, role: { type: String, default: 'owner' }, people: { type: Array, default: () => [] }, store: Object, t: Function })
-defineEmits(['close'])
-const expiresInDays = ref(7), expiryChanged = ref(false), currentTime = ref(Date.now())
+const emit = defineEmits(['close'])
+const expiresInDays = ref(7), expiryChanged = ref(false), currentTime = ref(Date.now()), selectedRole = ref('editor')
 let expiryTimer
 watch(() => props.open, open => {
   clearInterval(expiryTimer)
@@ -63,14 +73,29 @@ watch(() => props.open, open => {
 }, { immediate: true })
 onUnmounted(() => clearInterval(expiryTimer))
 const invites = ref([]), busy = ref(false), loading = ref(false), error = ref('')
-const panel = ref(null), confirmPanel = ref(null), confirmation = ref(null), copiedToken = ref(null)
+const panel = ref(null), confirmPanel = ref(null), confirmation = ref(null), copiedToken = ref(null), manualToken = ref(null)
 let copiedTimer, previousFocus, previousOverflow, confirmationFocus, scrollLocked = false
 let generation = 0
+const roleButtons = {}
+function bindRole(role, el) { if (el) roleButtons[role] = el }
 const canShare = computed(() => ['owner', 'editor'].includes(props.role))
 const canManage = invite => props.role === 'owner' || (props.role === 'editor' && invite.createdBy === props.user?.uid)
 const visibleInvites = computed(() => invites.value.filter(canManage))
+const listedInvites = computed(() => visibleInvites.value.filter(invite => !invite.revoked))
 const active = role => visibleInvites.value.filter(invite => invite.role === role && !invite.revoked)
 const isExpired = invite => invite.expired || (invite.expiresAt != null && invite.expiresAt <= currentTime.value)
+const usable = role => active(role).find(invite => !isExpired(invite))
+const primaryInvite = computed(() => usable(selectedRole.value))
+const primaryLabel = computed(() => {
+  if (copiedToken.value && primaryInvite.value?.token === copiedToken.value) return props.t('copiedInline')
+  return props.t(primaryInvite.value ? 'copyLink' : 'createLink')
+})
+const manualLink = computed(() => {
+  const invite = invites.value.find(row => row.token === manualToken.value)
+  // 手動連結只在仍可用、且身分等於目前選取時顯示，避免把可編輯或已失效連結傳出去（重新設計 4/4）。
+  if (!invite || invite.revoked || isExpired(invite) || invite.role !== selectedRole.value) return ''
+  return link(invite.token)
+})
 const expiryLabel = invite => {
   if (isExpired(invite)) return props.t('inviteExpired')
   if (invite.expiresAt == null) return props.t('noExpiry')
@@ -88,7 +113,7 @@ async function run(action) {
 }
 async function load() {
   const token = ++generation, id = props.tripId
-  invites.value = []; confirmation.value = null; resetCopied()
+  invites.value = []; confirmation.value = null; resetCopied(); manualToken.value = null
   loading.value = props.open && canShare.value
   if (props.open && canShare.value) await run(async () => {
     const rows = await props.store.listInvites(id, props.user, props.role)
@@ -121,25 +146,59 @@ function revoke(invite) {
     if (token === generation) invite.revoked = true
   })
 }
+async function writeClipboard(text) {
+  try { await navigator.clipboard.writeText(text) }
+  catch {
+    const previousCopyFocus = document.activeElement
+    const input = document.createElement('textarea')
+    input.value = text; input.style.position = 'fixed'; input.style.opacity = '0'; document.body.append(input); input.select()
+    try { if (!document.execCommand('copy')) throw new Error(props.t('copyManual')) }
+    finally { input.remove(); previousCopyFocus?.focus?.() }
+  }
+}
+function markCopied(token, copyGeneration) {
+  if (copyGeneration !== generation) return
+  resetCopied()
+  manualToken.value = null
+  copiedToken.value = token
+  copiedTimer = setTimeout(() => { copiedToken.value = null }, 2000)
+}
 async function copy(token) {
   const copyGeneration = generation
   const invite = invites.value.find(invite => invite.token === token)
-  if (!invite || invite.revoked || isExpired(invite)) return
+  if (!invite || invite.revoked || isExpired(invite) || busy.value) return
   await run(async () => {
-    const text = link(token)
-    try { await navigator.clipboard.writeText(text) }
-    catch {
-      const previousCopyFocus = document.activeElement
-      const input = document.createElement('textarea')
-      input.value = text; input.style.position = 'fixed'; input.style.opacity = '0'; document.body.append(input); input.select()
-      try { if (!document.execCommand('copy')) throw new Error(props.t('copyManual')) }
-      finally { input.remove(); previousCopyFocus?.focus?.() }
+    try {
+      await writeClipboard(link(token))
+      markCopied(token, copyGeneration)
+    } catch {
+      if (copyGeneration !== generation) return
+      // 連結已在，只是瀏覽器擋住複製；不要當成建立失敗，也不要再建一條（重新設計 4/4）。
+      manualToken.value = token
     }
-    if (copyGeneration !== generation) return
-    resetCopied()
-    copiedToken.value = token
-    copiedTimer = setTimeout(() => { copiedToken.value = null }, 2000)
   })
+}
+async function createAndCopy(role) {
+  if (!canShare.value || busy.value || loading.value) return
+  const id = props.tripId, token = generation
+  return run(async () => {
+    const old = active(role).filter(canManage)
+    const invite = await props.store.createInvite(id, role, props.name, props.user, old.map(invite => invite.token), expiresInDays.value)
+    if (token !== generation) return
+    old.forEach(invite => { invite.revoked = true }); invites.value.unshift(invite)
+    try {
+      await writeClipboard(link(invite.token))
+      markCopied(invite.token, token)
+    } catch {
+      if (token !== generation) return
+      manualToken.value = invite.token
+    }
+  })
+}
+function primaryAction() {
+  if (busy.value || loading.value) return
+  const invite = primaryInvite.value
+  return invite ? copy(invite.token) : createAndCopy(selectedRole.value)
 }
 function resetCopied() {
   clearTimeout(copiedTimer)
@@ -147,21 +206,29 @@ function resetCopied() {
 }
 function requestConfirmation(type, invite) {
   if (busy.value || !canManage(invite)) return
+  error.value = ''
   confirmation.value = { type, invite }
 }
-function confirmAction() {
+async function confirmAction() {
   const action = confirmation.value
   if (!action || busy.value) return
+  if (action.type === 'revoke') await revoke(action.invite)
+  else await create(action.invite.role)
+  if (!error.value) confirmation.value = null
+}
+function cancelConfirmation() {
+  if (busy.value) return
   confirmation.value = null
-  return action.type === 'revoke' ? revoke(action.invite) : create(action.invite.role)
 }
 function dismissConfirmation(event) {
+  if (busy.value) return
   if (event.target === event.currentTarget.firstElementChild) confirmation.value = null
 }
 function confirmationKeydown(event) {
   if (event.key === 'Escape') {
+    if (isComposeKey(event)) return
     event.stopPropagation()
-    confirmation.value = null
+    cancelConfirmation()
   } else if (event.key === 'Tab') trapFocus(event, confirmPanel.value)
 }
 watch(confirmation, value => {
@@ -174,12 +241,31 @@ watch(confirmation, value => {
     target?.focus?.()
   })
 })
+function close() {
+  if (confirmation.value) return
+  emit('close')
+}
+function onEsc(event) {
+  if (isComposeKey(event)) return
+  if (confirmation.value) { cancelConfirmation(); return }
+  close()
+}
+function onRoleKey(event) {
+  if (isComposeKey(event)) return
+  if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  selectedRole.value = ['ArrowLeft', 'ArrowUp', 'Home'].includes(event.key) ? 'editor' : 'viewer'
+  nextTick(() => roleButtons[selectedRole.value]?.focus?.())
+}
 function releaseFocus() {
   if (!scrollLocked) return
   if (globalThis.document?.body) document.body.style.overflow = previousOverflow
   scrollLocked = false
   previousFocus?.focus?.()
 }
+watch(busy, () => {
+  nextTick(() => { if (!confirmation.value) restoreDialogFocus(panel.value) })
+})
 watch(() => props.open && canShare.value, open => {
   if (!open) { releaseFocus(); return }
   previousFocus = globalThis.document?.activeElement
@@ -192,14 +278,7 @@ watch(() => props.open && canShare.value, open => {
 }, { immediate: true })
 onUnmounted(() => { generation++; resetCopied(); releaseFocus() })
 function trapFocus(event, container) {
-  const controls = container.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [href]')
-  if (!controls.length) { event.preventDefault(); return }
-  const first = controls[0], last = controls[controls.length - 1]
-  if (event.shiftKey && [first, container].includes(document.activeElement)) {
-    event.preventDefault(); last.focus()
-  } else if (!event.shiftKey && [last, container].includes(document.activeElement)) {
-    event.preventDefault(); first.focus()
-  }
+  trapDialogFocus(event, container)
 }
 </script>
 <style scoped>

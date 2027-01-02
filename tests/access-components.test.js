@@ -91,7 +91,8 @@ it('filters server rows, emits decisions, confirms the named suspension and offe
   click(t('accessSuspend')); await tick(); expect(decide).toHaveBeenCalledTimes(2)
   expect(view.text()).toContain('Name 1 (1@example.com)')
   click(t('cancel')); await tick(); expect(decide).toHaveBeenCalledTimes(2)
-  click(t('accessSuspend')); await tick(); click(t('confirm')); await tick()
+  click(t('accessSuspend')); await tick()
+  view.find('button').filter(button => view.text(button) === t('accessSuspend')).at(-1).props.onClick(); await tick()
   expect(decide).toHaveBeenLastCalledWith('approved', 'suspended')
   view.find('input')[0].props.onInput({ target: { value: '2@' } }); await tick(); click(t('accessRestore'))
   expect(decide).toHaveBeenLastCalledWith('rejected', 'approved')
@@ -126,7 +127,7 @@ it.each([
     view = mount({ render: () => h(Panel, { rows: admin.rows.value, busy: admin.busy.value, error: admin.error.value, t, onDecide: admin.decide }) })
     if (initial !== 'pending') { click(t('accessProcessed')); await tick() }
     click(t(action)); await tick()
-    if (action === 'accessSuspend') { click(t('confirm')); await tick() }
+    if (action === 'accessSuspend') { view.find('button').filter(button => view.text(button) === t('accessSuspend')).at(-1).props.onClick(); await tick() }
     expect(store.setAccessStatus).toHaveBeenCalledWith('u', status, auth.user.value)
     expect(admin.rows.value[0].status).toBe(initial)
     expect(view.find('button', view.find('li')[0]).every(button => button.props.disabled)).toBe(true)

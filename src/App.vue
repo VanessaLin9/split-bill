@@ -10,7 +10,7 @@
     <template v-else>
     <ShareDialog v-if="shareOpen && (role === 'owner' || role === 'editor') && activeId" :open="shareOpen" :trip-id="activeId" :name="trip.name" :user="user" :role="role" :people="people" :store="sync.store" :t="t" @close="shareOpen = false" />
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
-    <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" :error="syncError" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
+    <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTripTitle').replace('{name}', trip.name || t('untitled'))" :message="t('deleteTripMessage')" :confirm-label="t('deleteTripAction')" :t="t" :busy="deleting" :error="syncError" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
     <ClearDataDialog v-if="clearDataOpen && canClearData" :name="trip.name" :t="t" @cancel="clearDataOpen = false" @confirm="clearData" />
     <!-- 桌面改整列編輯，手機仍用原本彈窗（PR #23）。 -->
     <EditExpenseDialog v-if="editingExpense && !readOnly && !isDesktop" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
