@@ -459,6 +459,7 @@ textarea:focus-visible,
   overflow: hidden;
 }
 .ledger-scroll { overflow-x: auto; }
+/* 表格用內容寬，10 人才會左右捲；第一欄與最後一欄固定，避免最後一欄蓋住金額（PR #23）。 */
 .ledger-table {
   width: max-content;
   min-width: 100%;

@@ -157,6 +157,7 @@ const props = defineProps({
   saveExpense: Function,
 })
 const emit = defineEmits(['admin', 'language', 'clear', 'open-cloud', 'show-login', 'sign-out', 'select', 'new', 'rename', 'retry', 'share', 'people', 'delete', 'upload', 'refresh', 'clear-banner', 'update:displayCurrency', 'show-members', 'update:newMember', 'add-member', 'remove-member', 'claim', 'unclaim', 'submit', 'remove-expense', 'edit'])
+// 1024 仍是桌面；1180 以下把左側清單收進標題旁選單，新增旅程、語言、帳號仍要找得到（PR #23）。
 const sidebarOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1180 : true)
 const tripMenuOpen = ref(false), settingsOpen = ref(false), accountOpen = ref(false)
 const membersOpen = ref(false), mineOpen = ref(false), renameOpen = ref(false), renameDraft = ref('')

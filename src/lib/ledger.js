@@ -2,7 +2,7 @@ import { splitAmount, toDisplay, roundShares, formatMoney } from './money'
 
 const baseAmount = expense => expense.amountInBase ?? expense.amount
 
-// 底部加總先用旅程換算後的金額，再換成顯示幣別；分攤沿用既有 getOwedBreakdown，不另寫規則。
+// 底部加總先用旅程換算後的金額，再換成顯示幣別；分攤沿用既有 getOwedBreakdown，不另寫規則（PR #23）。
 export function paidByMember(expenses) {
   const paid = {}
   for (const expense of expenses) {

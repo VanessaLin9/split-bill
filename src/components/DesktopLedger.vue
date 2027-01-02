@@ -194,6 +194,7 @@ function resultLabel(amount) {
   if (Math.abs(amount) < 1e-9) return props.t('settledShort')
   return amount > 0 ? props.t('receiveShort') : props.t('payShort')
 }
+// 全選在編輯中作用於該列草稿，否則作用於第一列新增（PR #23）。
 function toggleAll() {
   if (props.readOnly) return
   if (editingId.value) {
@@ -218,6 +219,7 @@ function saveEdit() {
 function cancelEdit(restoreFocus = true) {
   const id = editingId.value
   editingId.value = ''
+  // 結束編輯後焦點回到該列「⋯」，鍵盤操作才不會掉到頁面其他地方（PR #23）。
   if (restoreFocus && id) nextTick(() => menuButtons[id]?.focus?.())
 }
 function finishEdit() { cancelEdit(true) }

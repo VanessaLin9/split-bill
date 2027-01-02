@@ -12,6 +12,7 @@
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" :error="syncError" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
     <ClearDataDialog v-if="clearDataOpen && canClearData" :name="trip.name" :t="t" @cancel="clearDataOpen = false" @confirm="clearData" />
+    <!-- 桌面改整列編輯，手機仍用原本彈窗（PR #23）。 -->
     <EditExpenseDialog v-if="editingExpense && !readOnly && !isDesktop" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
     <DesktopLayout v-if="isDesktop" ref="desktopLayout"
       :t="t" :language="language" :is-admin="isAdmin" :pending-count="pendingCount" :can-clear-data="canClearData" :sync-busy="syncBusy"
@@ -88,6 +89,7 @@ const editingExpense = computed(() => expenses.value.find(expense => expense.id 
 function saveExpense(id, patch) {
   if (updateExpense(id, patch)) { editingId.value = ''; return true }
   // 桌面整列編輯失敗時沿用既有提示文字，輸入內容留在該列（PR #22 提示條）。
+  // 失敗時回傳 false，讓整列編輯留在原處，不要清掉草稿（PR #23）。
   if (isDesktop.value) toast.show(!patch?.sharedWith?.length ? 'pleaseSelectParticipants' :
     getOfficialRate(patch?.currency, trip.value) === null ? 'noRateForExpense' : 'invalidExpense')
   return false
@@ -210,7 +212,7 @@ watch(() => [canViewMine.value, activeId.value, myClaimId.value], ([visible, id,
 })
 function showMembers() {
   activeTab.value = 'members'
-  // 桌面版成員改由共用彈窗開啟，不再捲到並排面板（第 3 張才重排成員內容）。
+  // 桌面版成員改由共用彈窗開啟，不再捲到並排面板（第 3 張才重排成員內容）（PR #23）。
   if (isDesktop.value) desktopLayout.value?.openMembers?.()
 }
 
