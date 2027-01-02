@@ -104,7 +104,7 @@ it('filters server rows, emits decisions, confirms the named suspension and offe
 it('shows the admin entry and pending badge only to the admin, forwarding the action', async () => {
   const onAdmin = vi.fn()
   view = mount(withRender(MobileHeader, headerSource), { configured: true, user: { uid: 'u' }, trips: [], t, onAdmin, pendingCount: 3 })
-  view.find('button').find(row => row.props['aria-label'] === t('accountMenu')).props.onClick(); await tick()
+  view.find('button').find(row => row.props['aria-label'] === t('settings')).props.onClick(); await tick()
   expect(view.text()).not.toContain(t('cloudUsers'))
   view.state.isAdmin = true; await tick(); expect(view.text()).toContain(t('cloudUsers') + ' 3')
   const button = view.find('button').find(row => view.text(row).startsWith(t('cloudUsers')))

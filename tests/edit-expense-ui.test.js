@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import { mount, withRender, selectTrigger, selectOption } from './helpers/vueRenderer'
+import { mount, withRender, selectOption } from './helpers/vueRenderer'
 import EditExpenseDialog from '../src/components/EditExpenseDialog.vue'
 import editSource from '../src/components/EditExpenseDialog.vue?raw'
 import MenuDialog from '../src/components/MenuDialog.vue'
@@ -17,6 +17,8 @@ let view
 MenuDialog.render = withRender(MenuDialog, menuSource).render
 const field = label => [...view.find('input'), ...view.find('button')].find(el => el.props['aria-label'] === t(label))
 const button = label => view.find('button').find(el => view.text(el) === t(label) || el.props['aria-label'] === t(label))
+const radios = () => view.find('button').filter(el => el.props.role === 'radio')
+const checks = () => view.find('button').filter(el => el.props.role === 'checkbox')
 const submit = () => view.find('form')[0].props.onSubmit({ preventDefault() {} })
 afterEach(() => { view?.unmount(); view = null; vi.unstubAllGlobals() })
 
@@ -24,23 +26,26 @@ describe('expense editing popup', () => {
   it('shows an accessible edit icon in local/editable mode and emits the selected id', async () => {
     const onEdit = vi.fn()
     view = mount(withRender(ExpensesPanel, expensesSource), { expenses: [expense], trip, memberNames: { a: 'Alice', b: 'Bob' }, t, onEdit })
+    view.find('button')[0].props.onClick(); await nextTick()
     const icon = view.find('button').find(el => el.props['aria-label'] === t('editExpense'))
     expect(icon.props.class).toContain('min-h-11'); expect(icon.props.class).toContain('min-w-11')
     icon.props.onClick(); expect(onEdit).toHaveBeenCalledWith('one')
     view.state.readOnly = true; await nextTick()
-    expect(view.find('button')).toEqual([])
+    expect(view.find('button').some(el => el.props['aria-label'] === t('editExpense'))).toBe(false)
+    expect(view.find('button').some(el => el.props['aria-label'] === t('removeExpense'))).toBe(false)
   })
   it('prefills every editable value and can save the unchanged historical currency without an official rate', async () => {
     const onSave = vi.fn()
     view = mount(withRender(EditExpenseDialog, editSource), { expense, trip, t, onSave })
     await nextTick()
-    expect(field('description').props.value).toBe('Meal'); expect(view.text(field('payer'))).toContain('Bob')
+    expect(field('description').props.value).toBe('Meal')
+    expect(radios().find(el => el.props['aria-checked'] === 'true').props['aria-label']).toBe('Bob')
     expect(view.text(field('currency'))).toContain('KRW'); expect(field('amount').props.value).toBe(15000)
-    expect(view.find('input').filter(el => el.props.type === 'checkbox').map(el => el.props.checked)).toEqual([true, false])
+    expect(checks().map(el => el.props['aria-checked'])).toEqual(['true', 'false'])
     expect(button('saveChanges').props.disabled).toBe(false)
     field('description').props.onInput({ target: { value: 'Dinner' } })
-    await selectOption(view, t('payer'), 'Alice')
-    view.find('input').filter(el => el.props.type === 'checkbox')[1].props.onChange()
+    radios().find(el => el.props['aria-label'] === 'Alice').props.onClick()
+    checks()[1].props.onClick()
     await nextTick(); submit()
     expect(onSave).toHaveBeenCalledWith('one', { description: 'Dinner', paidBy: 'a', sharedWith: ['a', 'b'], currency: 'KRW', amount: 15000 })
     expect(expense.description).toBe('Meal'); expect(expense.sharedWith).toEqual(['a'])
@@ -56,7 +61,7 @@ describe('expense editing popup', () => {
     view.state.readOnly = true; await nextTick(); submit()
     expect(button('saveChanges').props.disabled).toBe(true); expect(onSave).not.toHaveBeenCalled()
   })
-  it.each(['cancel', 'close', 'escape'])('%s discards the draft and returns focus without saving', async action => {
+  it.each(['close', 'escape'])('%s discards the draft and returns focus without saving', async action => {
     const opener = { focus: vi.fn() }, onSave = vi.fn(), onClose = vi.fn()
     vi.stubGlobal('document', { activeElement: opener, body: { style: { overflow: 'auto' } } })
     const before = JSON.stringify(expense)
@@ -73,7 +78,7 @@ describe('expense editing popup', () => {
   it('marks missing participants without treating a valid amount as an amount error', async () => {
     view = mount(withRender(EditExpenseDialog, editSource), { expense: { ...expense, amount: 1200, currency: 'TWD', sharedWith: ['a', 'b'] }, trip, t })
     await nextTick()
-    view.find('input').filter(el => el.props.type === 'checkbox').forEach(input => { if (input.props.checked) input.props.onChange() })
+    checks().forEach(input => { if (input.props['aria-checked'] === 'true') input.props.onClick() })
     await nextTick()
     expect(field('amount').props.class).not.toContain('field-error')
     expect(field('amount').props['aria-invalid']).toBe(false)
@@ -86,6 +91,6 @@ describe('expense editing popup', () => {
     const translate = key => translations[language][key]
     const html = await renderToString(createSSRApp(EditExpenseDialog, { expense, trip, t: translate }))
     expect(html).not.toContain('undefined')
-    for (const key of ['editExpenseTitle', 'description', 'payer', 'currency', 'amount', 'participants', 'saveChanges', 'cancel', 'close']) expect(html).toContain(translate(key))
+    for (const key of ['editExpenseTitle', 'description', 'payer', 'currency', 'amount', 'participants', 'saveChanges', 'close']) expect(html).toContain(translate(key))
   })
 })

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createSSRApp, nextTick } from 'vue'
 import { mount, withRender, selectTrigger } from './helpers/vueRenderer'
 import addSource from '../src/components/AddExpensePanel.vue?raw'
+import expensesSource from '../src/components/ExpensesPanel.vue?raw'
 import { SUPPORTED_CURRENCIES } from '../src/config/currencies'
 import { renderToString } from 'vue/server-renderer'
 import AddExpensePanel from '../src/components/AddExpensePanel.vue'
@@ -34,16 +35,17 @@ describe('simplified currency UI', () => {
   })
   it.each(['zh', 'en'])('shows only the entered amount as primary, with an approximate TWD line in %s', async language => {
     const html = await render(ExpensesPanel, { ...expenseProps, expenses: [expense], t: t(language) })
-    const header = html.split('<button')[0]
-    expect(header).toContain(formatMoney(50000, 'KRW'))
-    expect(header).not.toContain('NT$')
+    expect(html).toContain(formatMoney(50000, 'KRW'))
+    expect(html.split(formatMoney(50000, 'KRW'))[0]).not.toContain('NT$')
     // Uses the saved snapshot (1163), not the refreshed rate (1250).
     const approximate = t(language)('approximateAmount').replace('{amount}', formatMoney(1163, 'TWD'))
-    expect(html).toContain(`<p class="text-xs text-mute mb-2">${approximate}</p>`)
+    expect(html).toContain(approximate)
     expect(html).not.toContain(formatMoney(1250, 'TWD'))
     expect(html).not.toContain('1 KRW =')
-    expect(html).toContain(`A → A: ${formatMoney(25000, 'KRW')}`)
-    expect(html).toContain(`B → A: ${formatMoney(25000, 'KRW')}`)
+    const view = mount(withRender(ExpensesPanel, expensesSource), { ...expenseProps, expenses: [expense], t: t(language) })
+    view.find('button')[0].props.onClick(); await nextTick()
+    expect(view.text()).toContain(formatMoney(25000, 'KRW'))
+    view.unmount()
   })
 
   it('shows the uploaded and reloaded KRW 15,000 snapshot and labels the TWD settlement total as converted', async () => {

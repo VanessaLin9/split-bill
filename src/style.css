@@ -603,3 +603,140 @@ textarea:focus-visible,
   background: var(--card);
   color: var(--text);
 }
+
+/* 手機記帳／明細用的橫向票券缺口；桌面票券仍用原本直向虛線（重新設計 3/4）。 */
+.mobile-log-card { padding: 1rem 0.5rem 1.1rem; }
+.mobile-amount-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-width: 0; }
+.mobile-amount-row { display: flex; align-items: baseline; gap: 0.35rem; min-width: 0; margin-top: 0.1rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--line); }
+.mobile-amount-row:focus-within { border-bottom-color: var(--focus); }
+.mobile-amount-symbol { flex-shrink: 0; color: var(--muted); font-size: 1.35rem; font-weight: 600; }
+.mobile-amount-input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--mobile-amount-size, 2.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 0;
+}
+.mobile-amount-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mobile-amount-display { font-size: 2.25rem; line-height: 1.15; }
+.mobile-item-row { display: flex; align-items: center; gap: 0.75rem; min-width: 0; margin-top: 0.75rem; padding: 0.7rem 0 0.35rem; border-top: 1px solid var(--line); }
+.mobile-item-input { min-width: 0; flex: 1; border: 0; background: transparent; color: var(--text); text-align: right; }
+.mobile-item-row:focus-within { box-shadow: inset 0 -2px 0 var(--focus); }
+.mobile-item-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mobile-money { white-space: nowrap; }
+.member-pick { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.65rem 0.1rem; min-width: 0; }
+.member-pick-item {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+}
+.member-pick-name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+/* 頁面預設 anywhere 會把 Alexandrina 從字中間拆開，名字欄改回只在超長單字才斷行（重新設計 3/4）。 */
+[data-page] .member-pick-name,
+.dialog-panel .member-pick-name { overflow-wrap: break-word; word-break: normal; }
+.member-pick-item[aria-checked="true"] .member-pick-name { font-weight: 700; }
+.mobile-ticket-cut {
+  position: relative;
+  height: 0;
+  margin: 0.7rem 0;
+  border-top: 1px dashed var(--line);
+}
+.mobile-ticket-cut::before,
+.mobile-ticket-cut::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--bg);
+}
+.mobile-ticket-cut::before { left: -6px; }
+.mobile-ticket-cut::after { right: -6px; }
+.mobile-log-card .mobile-ticket-cut,
+.card.p-4 .mobile-ticket-cut,
+.card.px-4 .mobile-ticket-cut,
+.card .px-4 .mobile-ticket-cut {
+  margin-left: -1rem;
+  margin-right: -1rem;
+}
+.dialog-panel .mobile-ticket-cut {
+  margin-left: 0;
+  margin-right: 0;
+}
+/* 彈窗卡片內不要用頁面底色畫缺口，否則會露出色塊並撐出橫向捲動（重新設計 3/4）。 */
+.dialog-panel .mobile-ticket-cut::before,
+.dialog-panel .mobile-ticket-cut::after { display: none; }
+.dialog-wide { max-width: 45rem; }
+.dialog-scroll {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.mine-board.is-desktop .mine-totals > div,
+.mine-board.is-desktop .mine-people-row {
+  border-top: 1px solid var(--line);
+}
+.mine-expense-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-top: 1px solid var(--line);
+  padding: 0.75rem 0;
+}
+.mine-expense-row:first-of-type { border-top: 0; }
+.mine-board.is-mobile { display: flex; flex-direction: column; gap: 0.75rem; }
+.mine-board.is-desktop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem 1.5rem;
+}
+.mine-board.is-desktop .mine-summary { display: contents; }
+.mine-board.is-desktop .mine-net { grid-column: 1; }
+.mine-board.is-desktop .mine-totals { grid-column: 1; }
+.mine-board.is-desktop .mine-people { grid-column: 2; grid-row: 1 / span 2; }
+.mine-board.is-desktop .mine-details {
+  grid-column: 1 / -1;
+  border-top: 1px dashed var(--line);
+  padding-top: 0.85rem;
+}
+.mine-board.is-desktop .mine-people .mobile-ticket-cut { display: none; }
+.expense-summary {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 0;
+  background: transparent;
+  padding: 1rem;
+  text-align: left;
+}

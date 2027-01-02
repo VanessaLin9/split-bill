@@ -78,7 +78,7 @@ describe('conditional account view in App', () => {
     const s = await setup()
     expect(view.find('button').filter(button => button.props.class?.includes('h-14'))).toHaveLength(4)
     s.click('我的帳務'); await tick()
-    expect(view.text()).toContain('我的總付款')
+    expect(view.text()).toContain('你先付了')
     expect(view.find('article')).toHaveLength(1)
     expect(view.find('button').filter(button => view.text(button) === '認領')).toHaveLength(0)
   })
@@ -110,14 +110,14 @@ describe('conditional account view in App', () => {
   })
   it.each(['unclaim', 'trip-switch', 'logout', 'local'])('falls back from mine after %s', async change => {
     const s = await setup()
-    s.click('我的帳務'); await tick(); expect(view.text()).toContain('我的總付款')
+    s.click('我的帳務'); await tick(); expect(view.text()).toContain('你先付了')
     if (change === 'unclaim') s.sync.myClaimId.value = ''
     if (change === 'trip-switch') s.sync.activeId.value = 'another'
     if (change === 'logout') s.auth.user.value = null
     if (change === 'local') { s.sync.activeId.value = ''; s.sync.status.value = 'home'; await tick(); s.click('改用本機版本') }
     await tick()
     expect(view.text()).toContain(change === 'logout' ? '使用 Google 登入' : 'Members stub')
-    expect(view.text()).not.toContain('我的總付款')
+    expect(view.text()).not.toContain('你先付了')
     if (change === 'unclaim') {
       s.click('我的帳務'); await tick(); expect(view.text()).toContain('還沒認領分帳成員')
     }

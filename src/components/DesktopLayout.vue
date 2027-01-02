@@ -107,18 +107,20 @@
       <OfficialRates compact :read-only="readOnly" :trip="trip" :t="t" :loading="ratesLoading" :status="rateStatus" @refresh="$emit('refresh')" />
     </div>
 
-    <MenuDialog v-if="membersOpen" :title="t('manageMembers')" :t="t" contained @close="membersOpen = false">
-      <div id="desktop-members">
+    <MenuDialog v-if="membersOpen" :title="t('memberManagement')" :t="t" contained @close="membersOpen = false">
+      <div id="desktop-members" class="dialog-scroll">
         <MembersPanel :read-only="readOnly" :key="activeId || 'local'" :cloud-trip="!!activeId" :user="user" :role="role" :people="people"
           :my-claim-id="myClaimId" :claim-busy="claimBusy" @claim="$emit('claim', $event)" @unclaim="$emit('unclaim', $event)"
           :members="members" :newMember="newMember" :t="t" @update:newMember="$emit('update:newMember', $event)"
           @add-member="$emit('add-member')" @remove-member="$emit('remove-member', $event)" />
       </div>
     </MenuDialog>
-    <MenuDialog v-if="mineOpen" :title="t('tabMine')" :t="t" contained @close="mineOpen = false">
-      <MyAccountPanel :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
-        :trip="trip" :display-currency="displayCurrency" @update:displayCurrency="$emit('update:displayCurrency', $event)"
-        :can-claim-member="canClaimMember" :t="t" @members="openMembersFromMine" />
+    <MenuDialog v-if="mineOpen" :title="t('tabMine')" :t="t" contained wide @close="mineOpen = false">
+      <div class="dialog-scroll">
+        <MyAccountPanel :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
+          :trip="trip" :display-currency="displayCurrency" @update:displayCurrency="$emit('update:displayCurrency', $event)"
+          :can-claim-member="canClaimMember" :t="t" @members="openMembersFromMine" />
+      </div>
     </MenuDialog>
     <MenuDialog v-if="renameOpen" :title="t('renameTrip')" :t="t" @close="renameOpen = false">
       <form class="space-y-3" @submit.prevent="confirmRename">

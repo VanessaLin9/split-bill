@@ -13,6 +13,8 @@ body {
   button, select, input:not([type="checkbox"]), summary { min-height: 44px; }
   button { min-width: 44px; }
   input:not([type="checkbox"]), select { font-size: max(1rem, 16px); }
+  /* 金額欄要蓋過上面的 16px，否則設計圖的大字不會出現（重新設計 3/4）。 */
+  input.mobile-amount-input { font-size: var(--mobile-amount-size, 2.5rem); font-weight: 700; min-height: 2.5rem; }
   [role="dialog"] { max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow-y: auto; overflow-wrap: anywhere; }
   [data-page] { overflow-wrap: anywhere; }
 }

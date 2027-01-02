@@ -1,77 +1,56 @@
 <template>
-  <div class="p-4 min-w-0">
-    <div class="flex items-center gap-2 mb-4">
-      <h2 class="text-lg text-ink font-semibold">{{ t('addExpense') }}</h2>
-    </div>
-
-    <form @submit.prevent="$emit('submit')">
-      <fieldset :disabled="readOnly" class="space-y-4 min-w-0">
-        <div>
-          <label class="block text-ink text-sm mb-2 text-left">{{ t('amount') }}</label>
+  <div class="min-w-0">
+    <form class="card mobile-log-card" @submit.prevent="$emit('submit')" @keydown.enter="guardCompose">
+      <fieldset :disabled="readOnly" class="min-w-0">
+        <div class="mobile-amount-head">
+          <label class="text-sm text-mute" for="mobile-amount">{{ t('amount') }}</label>
+          <AppSelect class="app-select-inline shrink-0" :aria-label="t('currency')" :model-value="currency" @update:model-value="$emit('update:currency', $event)" :disabled="readOnly" :options="currencyOptions(t)" />
+        </div>
+        <div class="mobile-amount-row">
+          <span class="mobile-amount-symbol" aria-hidden="true">{{ symbol }}</span>
           <input
+            id="mobile-amount"
             :value="amount"
             @input="$emit('update:amount', $event.target.value)"
             :aria-label="t('amount')" inputmode="decimal"
             type="number"
             :step="CURRENCIES[currency] === 0 ? 1 : 0.01" min="0"
             placeholder="0"
-            class="field text-right text-xl font-semibold"
+            class="mobile-amount-input"
+            :style="{ '--mobile-amount-size': amountSize }"
           />
         </div>
-
-        <div class="space-y-2">
-          <label class="block text-ink text-sm text-left">{{ t('currency') }}</label>
-          <AppSelect :aria-label="t('currency')" :model-value="currency" @update:model-value="$emit('update:currency', $event)" :disabled="readOnly" :options="currencyOptions(t)" class="w-full" />
-          <div v-if="currency !== trip.baseCurrency" class="text-sm text-mute space-y-1" aria-live="polite">
-            <p v-if="rate !== null">{{ t('selectedRate') }}: 1 {{ currency }} = {{ Number(rate.toPrecision(5)) }} {{ trip.baseCurrency }}</p>
-            <p v-else role="alert" class="text-danger">{{ t('noRateForExpense') }}</p>
-            <p v-if="rateStatus" class="text-danger">{{ t(rateStatus) }}</p>
-            <button v-if="mobile" type="button" :disabled="ratesLoading || readOnly" class="btn btn-text" @click="$emit('refresh')">{{ t(ratesLoading ? 'loadingRates' : 'refreshRates') }}</button>
-          </div>
-        </div>
-        <div>
-          <label class="block text-ink text-sm mb-2 text-left">{{ t('payer') }}</label>
-          <AppSelect :aria-label="t('payer')" :model-value="paidBy" @update:model-value="$emit('update:paidBy', $event)" :disabled="readOnly" :placeholder="t('selectPayer')" :options="payerOptions(members)" class="w-full" />
+        <div v-if="currency !== trip.baseCurrency" class="mt-2 text-sm text-mute space-y-1" aria-live="polite">
+          <p v-if="rate !== null">{{ t('selectedRate') }}: 1 {{ currency }} = {{ Number(rate.toPrecision(5)) }} {{ trip.baseCurrency }}</p>
+          <p v-else role="alert" class="text-danger">{{ t('noRateForExpense') }}</p>
+          <p v-if="rateStatus" class="text-danger">{{ t(rateStatus) }}</p>
+          <button v-if="mobile" type="button" :disabled="ratesLoading || readOnly" class="btn btn-text" @click="$emit('refresh')">{{ t(ratesLoading ? 'loadingRates' : 'refreshRates') }}</button>
         </div>
 
-        <div>
-          <label class="block text-ink text-sm mb-2 text-left">{{ t('description') }}</label>
+        <p class="mt-4 mb-2 text-sm text-mute">{{ t('payer') }}</p>
+        <MemberPickRow :members="members" :model-value="paidBy" :disabled="readOnly" :label="t('payer')" @update:model-value="$emit('update:paidBy', $event)" />
+
+        <p class="mt-4 mb-2 text-sm text-mute">{{ t('participants') }}</p>
+        <MemberPickRow multiple :members="members" :model-value="sharedWith" :disabled="readOnly" :label="t('participants')" @toggle="$emit('toggle-participant', $event)" />
+
+        <label class="mobile-item-row">
+          <span class="shrink-0 text-mute">{{ t('itemField') }}</span>
           <input
             :aria-label="t('description')"
             :value="description"
             @input="$emit('update:description', $event.target.value)"
             type="text"
             :placeholder="t('description')"
-            class="field"
+            class="mobile-item-input"
           />
-        </div>
+        </label>
 
-        <div>
-          <label class="block text-ink text-sm mb-2 text-left">{{ t('participants') }}</label>
-          <div class="space-y-2">
-            <label
-              v-for="member in members"
-              :key="member.id"
-              class="flex items-center gap-3 p-3 rounded-lg bg-soft border border-line cursor-pointer"
-            >
-              <input
-                type="checkbox"
-                :value="member.id"
-                :checked="sharedWith.includes(member.id)"
-                @change="$emit('toggle-participant', member.id)"
-                class="w-4 h-4"
-              />
-              <MemberCircle :name="member.name" :selected="sharedWith.includes(member.id)" />
-              <span class="text-ink">{{ member.name }}</span>
-            </label>
-          </div>
+        <div class="mobile-ticket-cut" aria-hidden="true"></div>
+        <div class="flex items-baseline justify-between gap-3 py-3">
+          <span class="text-mute">{{ t('perPerson') }}</span>
+          <span class="mobile-money font-semibold">{{ averageLabel }}</span>
         </div>
-
-        <button
-          type="submit"
-          :disabled="readOnly || rate === null"
-          class="btn btn-primary w-full"
-        >
+        <button type="submit" :disabled="readOnly || rate === null" class="btn btn-primary w-full">
           {{ t('addExpenseButton') }}
         </button>
       </fieldset>
@@ -85,13 +64,32 @@
 
 <script setup>
 import AppSelect from './AppSelect.vue'
-import MemberCircle from './MemberCircle.vue'
+import MemberPickRow from './MemberPickRow.vue'
 import { computed } from 'vue'
 import OfficialRates from './OfficialRates.vue'
 import { getOfficialRate } from '../lib/fx'
 import { CURRENCIES } from '../config/currencies'
-import { currencyOptions, payerOptions } from '../lib/selectOptions'
+import { currencyOptions } from '../lib/selectOptions'
+import { formatMoney, splitAmount } from '../lib/money'
+import { validAmount } from '../lib/expense'
 const props = defineProps({ mobile: Boolean, ratesLoading: Boolean, rateStatus: String, readOnly: Boolean, members: Array, amount: [Number, String], paidBy: String, description: String, sharedWith: Array, currency: String, trip: Object, t: Function })
 const rate = computed(() => getOfficialRate(props.currency, props.trip))
+const symbol = computed(() => formatMoney(0, props.currency).replace(/[0-9.,\s]/g, ''))
+const amountSize = computed(() => {
+  const length = String(props.amount ?? '').length
+  if (length <= 7) return '2.5rem'
+  if (length <= 9) return '2rem'
+  if (length <= 12) return '1.5rem'
+  return '1.125rem'
+})
+const averageLabel = computed(() => {
+  if (!validAmount({ amount: props.amount, currency: props.currency }) || !props.sharedWith?.length) return props.t('noShare')
+  const shares = splitAmount(Number(props.amount), props.sharedWith.length, props.currency)
+  return formatMoney(shares[0], props.currency)
+})
 defineEmits(['update:amount', 'update:paidBy', 'update:description', 'update:currency', 'toggle-participant', 'submit', 'refresh'])
+function guardCompose(event) {
+  // 注音選字的 Enter 還在組字，不能當成新增花費（重新設計 3/4）。
+  if (event.isComposing || event.keyCode === 229) event.preventDefault()
+}
 </script>

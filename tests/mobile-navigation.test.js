@@ -30,6 +30,7 @@ import syncSource from '../src/components/SyncDialog.vue?raw'
 import joinSource from '../src/components/JoinDialog.vue?raw'
 import ticketSource from '../src/components/Ticket.vue?raw'
 import circleSource from '../src/components/MemberCircle.vue?raw'
+import pickSource from '../src/components/MemberPickRow.vue?raw'
 import ledgerSource from '../src/components/DesktopLedger.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
@@ -56,6 +57,12 @@ function click(text) {
 }
 const byLabel = label => buttons().find(button => button.props['aria-label'] === label)
 const field = label => [...view.find('input'), ...view.find('button')].find(input => input.props['aria-label'] === label)
+const pick = name => view.find('button').find(button => button.props['aria-label'] === name)
+async function openExpense(description) {
+  const card = view.find('button').find(button => String(button.props.class || '').includes('expense-summary') && (!description || view.text(button).includes(description)))
+  expect(card, description || 'expense').toBeTruthy(); card.props.onClick(); await tick()
+}
+async function openSettings() { byLabel(t('settings')).props.onClick(); await tick() }
 
 async function setup({ configured = true, signedIn = true, cloud = true, role = 'owner', width = 390, height = 844, language = 'zh', localChoice = true, authState = 'ready', accessStatus = 'approved', lastCurrency, baseCurrency = 'TWD' } = {}) {
   session.initialAccessStatus = accessStatus
@@ -79,7 +86,7 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
     ['AuthButton', authButtonSource], ['TripSwitcher', tripSwitcherSource], ['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['AccessScreen', accessSource], ['AccessBanner', bannerSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['ClearDataDialog', clearDataSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
     ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource],
-    ['Ticket', ticketSource], ['MemberCircle', circleSource], ['DesktopLedger', ledgerSource],
+    ['Ticket', ticketSource], ['MemberCircle', circleSource], ['MemberPickRow', pickSource], ['DesktopLedger', ledgerSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
     component.render = withRender(component, raw).render
@@ -98,7 +105,7 @@ describe('mobile shell and navigation', () => {
     s.auth.status.value = 'ready'; await tick()
     expect(view.text()).toContain(t('googleSignIn')); expect(view.find('nav')).toHaveLength(0)
     click(t('tryLocal')); await tick(); expect(view.find('nav')).toHaveLength(1)
-    click(t('signIn')); await tick(); expect(view.text()).toContain(t('googleSignIn'))
+    await openSettings(); click(t('signIn')); await tick(); expect(view.text()).toContain(t('googleSignIn'))
     expect(view.find('nav')).toHaveLength(0); expect(s.auth.signIn).not.toHaveBeenCalled()
   })
   it('waits for a cloud snapshot when switching back from an explicit local session', async () => {
@@ -116,6 +123,7 @@ describe('mobile shell and navigation', () => {
     await vi.advanceTimersByTimeAsync(8000); await tick()
     expect(view.text()).toContain(t('googleSignIn')); expect(view.find('nav')).toHaveLength(0)
     click(t('tryLocal')); await tick()
+    await openSettings()
     const headerSignIn = buttons().find(button => view.text(button) === t('signIn'))
     expect(headerSignIn.props.disabled).toBe(false)
     headerSignIn.props.onClick(); await tick()
@@ -159,8 +167,8 @@ describe('mobile shell and navigation', () => {
     source.applyOfficialRates({ rates: { KRW: 0.024 }, fetchedAt: '2026-12-01' }); await tick()
     await selectOption(view, '幣別', 'KRW')
     field('金額').props.onInput({ target: { value: '15000' } })
-    await selectOption(view, '付款人', source.members.value[0].name)
-    view.find('input').find(input => input.props.type === 'checkbox').props.onChange(); await tick()
+    pick(source.members.value[0].name).props.onClick()
+    view.find('button').find(button => button.props.role === 'checkbox').props.onClick(); await tick()
     view.find('form')[0].props.onSubmit({ preventDefault() {} }); await tick()
     expect(source.expenses.value[0].currency).toBe('KRW'); expect(view.text(field('幣別'))).toContain('TWD')
   })
@@ -193,15 +201,15 @@ describe('mobile shell and navigation', () => {
     expect(navButtons()[0].props['aria-current']).toBe('page')
     expect(field('金額')).toBeUndefined()
     click('我的帳務'); await tick(); click('前往成員頁認領'); await tick()
-    expect(view.text()).toContain('成員管理')
+    expect(view.text()).toContain('成員 3')
     expect(buttons().some(button => view.text(button) === '認領')).toBe(true)
   })
   it('can save a local expense through log and find its original amount in list', async () => {
     await setup({ configured: false, signedIn: false, cloud: false, width: 375, height: 667 })
     field('金額').props.onInput({ target: { value: '150' } })
-    await selectOption(view, '付款人', source.members.value[0].name)
+    pick(source.members.value[0].name).props.onClick()
     field('項目說明').props.onInput({ target: { value: 'Lunch' } })
-    view.find('input').find(input => input.props.type === 'checkbox').props.onChange()
+    view.find('button').find(button => button.props.role === 'checkbox').props.onClick()
     await tick()
     view.find('form')[0].props.onSubmit({ preventDefault() {} }); await tick()
     expect(source.expenses.value).toHaveLength(1)
@@ -219,6 +227,7 @@ describe('mobile shell and navigation', () => {
     source.addExpense({ amount: 15000, currency: 'KRW', description: 'Lunch', paidBy: a, sharedWith: [a] })
     click('明細'); await tick()
     expect(view.text()).toContain(formatMoney(15000, 'KRW')); expect(view.text()).toContain('約 NT$360')
+    await openExpense('Lunch')
     const edit = byLabel(t('editExpense'))
     expect(edit.props.class).toContain('min-h-11'); expect(edit.props.class).toContain('min-w-11')
     edit.props.onClick(); await tick()
@@ -246,7 +255,7 @@ describe('mobile shell and navigation', () => {
     await setup()
     const a = source.members.value[0].id
     source.addExpense({ amount: 100, currency: 'TWD', description: 'Original', paidBy: a, sharedWith: [a] })
-    click('明細'); await tick(); byLabel(t('editExpense')).props.onClick(); await tick()
+    click('明細'); await tick(); await openExpense('Original'); byLabel(t('editExpense')).props.onClick(); await tick()
     field('項目說明').props.onInput({ target: { value: 'Draft' } }); await tick()
     const snapshot = JSON.parse(JSON.stringify(source.data.value)); snapshot.trip.name = 'Remote name'
     source.setCloudTrip(snapshot, vi.fn()); await tick()
@@ -256,7 +265,7 @@ describe('mobile shell and navigation', () => {
     const s = await setup()
     const a = source.members.value[0].id
     source.addExpense({ amount: 100, currency: 'TWD', paidBy: a, sharedWith: [a] })
-    click('明細'); await tick(); byLabel(t('editExpense')).props.onClick(); await tick()
+    click('明細'); await tick(); await openExpense(); byLabel(t('editExpense')).props.onClick(); await tick()
     expect(view.text()).toContain(t('saveChanges'))
     s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
     expect(byLabel(t('editExpense'))).toBeUndefined(); expect(view.text()).not.toContain(t('saveChanges'))
@@ -317,11 +326,12 @@ describe('mobile trip and account menus', () => {
   ])('keeps language reachable and filters account controls for %o', async options => {
     const s = await setup(options)
     const account = s.auth.configured && s.auth.user.value
-    expect(!!byLabel(t('accountMenu'))).toBe(!!account)
-    expect(buttons().some(button => view.text(button) === t('signIn'))).toBe(s.auth.configured && !s.auth.user.value)
-    byLabel(t(account ? 'accountMenu' : 'settings')).props.onClick(); await tick()
+    expect(byLabel(t('settings'))).toBeTruthy()
+    expect(buttons().some(button => view.text(button) === t('signIn'))).toBe(false)
+    byLabel(t('settings')).props.onClick(); await tick()
     expect(view.find('section')[0].props.role).toBe('dialog')
     expect(view.text()).toContain('語言 · English')
+    expect(buttons().some(button => view.text(button) === t('signIn'))).toBe(s.auth.configured && !s.auth.user.value)
     expect(buttons().some(button => view.text(button) === '登出')).toBe(!!account)
     if (account) { expect(view.text()).toContain('v@example.com'); click('登出'); await tick(); expect(s.auth.signOut).toHaveBeenCalledOnce() }
     else { click('語言 · English'); await tick(); expect(view.text()).toContain('Language'); click('Close') }
@@ -329,17 +339,19 @@ describe('mobile trip and account menus', () => {
   it.each(['owner', 'editor', 'viewer'])('filters trip actions for %s', async role => {
     await setup({ role })
     byLabel(t('myTrips')).props.onClick(); await tick()
-    expect(view.text()).toContain('目前旅遊'); expect(view.text()).toContain(source.trip.value.name)
+    expect(view.text()).toContain(source.trip.value.name)
+    expect(view.find('button').some(button => button.props['aria-current'] === 'true')).toBe(true)
+    if (role !== 'viewer') { click(t('renameTrip')); await tick() }
     expect(view.find('input').some(input => input.props.id === 'mobile-trip-name')).toBe(role !== 'viewer')
-    expect(buttons().some(button => view.text(button) === t('shareTrip'))).toBe(role !== 'viewer')
-    expect(buttons().some(button => view.text(button) === t('clearAllData'))).toBe(role === 'owner')
-    expect(buttons().some(button => view.text(button) === t('deleteTrip'))).toBe(role === 'owner')
+    expect(buttons().some(button => view.text(button).trim() === t('shareTrip'))).toBe(role !== 'viewer')
+    expect(buttons().some(button => view.text(button).trim() === t('clearAllData'))).toBe(role === 'owner')
+    expect(buttons().some(button => view.text(button).trim() === t('deleteTrip'))).toBe(role === 'owner')
     if (role === 'owner') {
       for (const label of [t('clearAllData'), t('deleteTrip')]) {
-        expect(buttons().find(button => view.text(button) === label).props.class).toContain('is-danger')
+        expect(buttons().find(button => view.text(button).trim() === label).props.class).toContain('is-danger')
       }
     }
-    expect(buttons().some(button => view.text(button) === t('leaveTrip'))).toBe(role !== 'owner')
+    expect(buttons().some(button => view.text(button).trim() === t('leaveTrip'))).toBe(role !== 'owner')
     for (const key of ['accountMembers', 'newTrip', 'uploadLocal']) expect(view.text()).toContain(t(key))
   })
   it('offers only local-capable trip settings when unconfigured, requiring typed confirmation to clear data', async () => {
@@ -378,7 +390,7 @@ it('renders the soft banner, then the denied access screen, and permits local us
   click(t('tryLocal')); await tick()
   expect(s.sync.useLocal).toHaveBeenLastCalledWith({ preserveInvite: true })
   expect(view.find('nav')).toHaveLength(1)
-  byLabel(t('accountMenu')).props.onClick(); await tick(); click(t('accessTitle')); await tick()
+  byLabel(t('settings')).props.onClick(); await tick(); click(t('accessTitle')); await tick()
   expect(view.find('nav')).toHaveLength(0); expect(view.text()).toContain(t('accessPending'))
 })
 
@@ -478,4 +490,75 @@ it.each([390, 1024])('shows 10/10 next to cloud creation controls at width %s an
   await tick()
   expect(view.text()).not.toContain('10/10')
   expect(buttons().find(button => view.text(button).includes(t('newTrip'))).props.disabled).toBe(false)
+})
+
+describe('mobile redesign interactions', () => {
+  it('exposes payer as a radio group and participants as checkboxes with 44px targets', async () => {
+    await setup({ cloud: false })
+    const payer = view.find('div').find(el => el.props.role === 'radiogroup')
+    const group = view.find('div').find(el => el.props.role === 'group' && el.props['aria-label'] === t('participants'))
+    expect(payer.props['aria-label']).toBe(t('payer'))
+    expect(group).toBeTruthy()
+    const radios = view.find('button').filter(button => button.props.role === 'radio')
+    const checks = view.find('button').filter(button => button.props.role === 'checkbox')
+    expect(radios).toHaveLength(3); expect(checks).toHaveLength(3)
+    expect(radios.every(button => String(button.props.class).includes('member-pick-item'))).toBe(true)
+    radios[0].props.onClick(); await tick()
+    expect(radios[0].props['aria-checked']).toBe('true')
+    checks[0].props.onClick(); await tick()
+    expect(checks[0].props['aria-checked']).toBe('true')
+    expect(view.text()).toContain(source.members.value[0].name)
+  })
+  it('shows an em dash for the per-person amount until amount and participants exist', async () => {
+    await setup({ cloud: false })
+    expect(view.text()).toContain(t('perPerson'))
+    expect(view.text()).toContain(t('noShare'))
+    field('金額').props.onInput({ target: { value: '1200' } }); await tick()
+    expect(view.text()).toContain(t('noShare'))
+    view.find('button').filter(button => button.props.role === 'checkbox').forEach(button => button.props.onClick())
+    await tick()
+    expect(view.text()).toContain('NT$400')
+  })
+  it('does not submit, save or add a member while IME composition is confirming with Enter', async () => {
+    await setup({ cloud: false })
+    field('金額').props.onInput({ target: { value: '150' } })
+    pick(source.members.value[0].name).props.onClick()
+    view.find('button').find(button => button.props.role === 'checkbox').props.onClick()
+    field('項目說明').props.onInput({ target: { value: 'Lunch' } })
+    const composing = { key: 'Enter', isComposing: true, preventDefault: vi.fn() }
+    view.find('form')[0].props.onKeydown(composing)
+    expect(composing.preventDefault).toHaveBeenCalled()
+    await tick()
+    expect(source.expenses.value).toHaveLength(0)
+    click('成員'); await tick()
+    const input = view.find('input').find(el => el.props['aria-label'] === t('memberName'))
+    input.props.onInput({ target: { value: '新人' } })
+    input.props.onKeydown({ key: 'Enter', keyCode: 229, preventDefault: vi.fn() })
+    await tick()
+    expect(source.members.value.some(member => member.name === '新人')).toBe(false)
+  })
+  it('keeps typed log values after switching currency and tabs', async () => {
+    await setup({ cloud: false })
+    field('金額').props.onInput({ target: { value: '88' } })
+    field('項目說明').props.onInput({ target: { value: 'Keep me' } })
+    await selectOption(view, '幣別', 'USD'); await tick()
+    click('明細'); await tick(); click('記帳'); await tick()
+    expect(field('金額').props.value).toBe('88')
+    expect(field('項目說明').props.value).toBe('Keep me')
+    expect(view.text(field('幣別'))).toContain('USD')
+  })
+  it('shows the empty expenses card and lets editors jump back to log', async () => {
+    await setup({ configured: false, signedIn: false, cloud: false })
+    click('明細'); await tick()
+    expect(view.text()).toContain(t('noExpenses'))
+    expect(view.text()).toContain(t('emptyExpensesHint'))
+    click(t('addExpense')); await tick()
+    expect(field('金額')).toBeTruthy()
+  })
+  it('hides the empty-state add button for viewers', async () => {
+    const s = await setup()
+    s.sync.role.value = 'viewer'; source.setReadOnly(true); await tick()
+    expect(view.text()).toContain(t('noExpenses'))
+    expect(buttons().some(button => view.text(button) === t('addExpense'))).toBe(false)
+  })
 })
