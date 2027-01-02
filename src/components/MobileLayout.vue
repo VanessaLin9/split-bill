@@ -6,21 +6,23 @@
       @sign-in="$emit('show-login')" @sign-out="$emit('sign-out')" @language="$emit('language')"
       @select="$emit('select', $event)" @new="$emit('new')" @upload="$emit('upload')" @rename="$emit('rename', $event)"
       @share="$emit('share')" @people="$emit('people')" @delete="$emit('delete')" @restore="$emit('clear')" />
-    <main ref="page" class="mobile-page flex-1 min-h-0 min-w-0 overflow-y-auto" :aria-label="t(tabs.find(tab => tab.key === activeTab).labelKey)">
-      <div v-if="banner || readOnly || authError || abnormalSync" class="px-4 py-2 text-sm text-mute space-y-1" aria-live="polite">
-        <p v-if="banner" role="alert">{{ t(banner) }} <button class="min-h-11 px-2 underline" @click="$emit('clear-banner')">{{ t('close') }}</button></p>
-        <p v-if="readOnly">{{ t('readOnly') }}</p>
-        <p v-if="authError" role="alert" class="break-words">{{ t('authError') }} ({{ authError }}) <button class="min-h-11 px-2 underline" @click="$emit('show-login')">{{ t('signIn') }}</button></p>
-        <p v-if="abnormalSync" :role="syncStatus === 'error' ? 'alert' : 'status'" class="break-words">
-          {{ t(syncStatusKey) }}
-          <template v-if="syncError"> · {{ t('syncErrorDetail') }} ({{ syncError }})</template>
-          <button v-if="syncStatus === 'error'" class="min-h-11 px-2 underline" @click="$emit('retry')">{{ t('retrySync') }}</button>
-        </p>
+    <main ref="page" class="mobile-page flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden" :aria-label="t(tabs.find(tab => tab.key === activeTab).labelKey)">
+      <div v-if="banner || readOnly || authError || abnormalSync" class="space-y-3 px-4 pt-3" aria-live="polite">
+        <p v-if="banner" role="alert" class="card px-4 py-3 text-sm">{{ t(banner) }} <button class="min-h-11 px-2 underline" @click="$emit('clear-banner')">{{ t('close') }}</button></p>
+        <p v-if="readOnly" class="readonly-banner">{{ t('readOnly') }}</p>
+        <p v-if="authError" role="alert" class="card break-words px-4 py-3 text-sm text-danger">{{ t('authError') }} ({{ authError }}) <button class="min-h-11 px-2 underline" @click="$emit('show-login')">{{ t('signIn') }}</button></p>
+        <div v-if="abnormalSync" class="sync-banner" :role="syncStatus === 'error' ? 'alert' : 'status'">
+          <p class="min-w-0 break-words text-sm">
+            <span class="text-danger">{{ t(syncStatusKey) }}</span>
+            <template v-if="syncError"> · {{ t('syncErrorDetail') }} ({{ syncError }})</template>
+          </p>
+          <button v-if="syncStatus === 'error'" type="button" class="btn btn-secondary shrink-0" @click="$emit('retry')">{{ t('retrySync') }}</button>
+        </div>
       </div>
       <p v-if="syncBusy && activeId" role="status" class="p-4 text-mute">{{ t('cloudLoading') }}</p>
-      <div v-else :key="activeId || 'local'" class="p-3 pb-8">
-        <div :data-page="activeTab" class="card min-w-0">
-          <MembersPanel :read-only="readOnly"
+      <div v-else :key="activeId || 'local'" class="min-w-0 px-3 pb-8 pt-3">
+        <div :data-page="activeTab" class="min-w-0">
+          <MembersPanel :read-only="readOnly" mobile
             :key="activeId || 'local'"
             :cloud-trip="!!activeId" :user="user" :role="role" :people="people" :my-claim-id="myClaimId" :claim-busy="claimBusy"
             @claim="$emit('claim', $event)" @unclaim="$emit('unclaim', $event)"
@@ -55,9 +57,9 @@
             :trip="trip"
             :t="t"
             :memberNames="memberNames"
-            @remove="$emit('remove-expense', $event)" @edit="$emit('edit', $event)"
+            @remove="$emit('remove-expense', $event)" @edit="$emit('edit', $event)" @add="$emit('update:activeTab', 'add')"
           />
-          <MyAccountPanel v-else-if="activeTab === 'mine' && canViewMine"
+          <MyAccountPanel v-else-if="activeTab === 'mine' && canViewMine" mobile
             :members="members" :expenses="expenses" :my-claim-id="myClaimId" :member-names="memberNames"
             :trip="trip" :display-currency="displayCurrency" @update:displayCurrency="$emit('update:displayCurrency', $event)" :can-claim-member="canClaimMember" :t="t" @members="$emit('show-members')" />
           <SettlementPanel
@@ -68,7 +70,7 @@
             :perPersonAverage="perPersonAverage"
             :expenseBreakdown="expenseBreakdown"
             :finalSettlements="finalSettlements"
-            :trip="trip" :displayCurrency="displayCurrency"
+            :trip="trip" :displayCurrency="displayCurrency" :my-claim-id="myClaimId"
             @update:displayCurrency="$emit('update:displayCurrency', $event)"
             :memberNames="memberNames"
             :t="t"
@@ -76,7 +78,7 @@
         </div>
       </div>
     </main>
-    <nav class="mobile-nav shrink-0 relative z-20 bg-card border-t border-line" :aria-label="t('primaryNav')">
+    <nav class="mobile-nav relative z-20 shrink-0" :aria-label="t('primaryNav')">
       <div class="flex justify-around">
         <button
           v-for="tab in visibleTabs"
@@ -84,14 +86,12 @@
           @click="$emit('update:activeTab', tab.key)"
           :aria-current="activeTab === tab.key ? 'page' : undefined"
           :class="[
-            'flex-1 min-w-0 h-14 flex flex-col items-center justify-center gap-1 rounded-none transition-all',
-            activeTab === tab.key
-              ? `${tab.activeClass} text-ink border-t-2 ${tab.borderClass}`
-              : 'bg-transparent text-mute'
+            'flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-none',
+            activeTab === tab.key ? 'is-active' : 'text-mute'
           ]"
         >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="tab.iconPath" /></svg>
-          <span class="text-[11px] whitespace-nowrap leading-tight text-center">{{ t(tab.labelKey) }}</span>
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="mobileIcon(tab)" /></svg>
+          <span class="max-w-full truncate px-0.5 text-center text-[11px] leading-tight">{{ t(tab.labelKey) }}</span>
         </button>
       </div>
     </nav>
@@ -119,6 +119,11 @@ const props = defineProps({
 defineEmits(['admin', 'open-cloud', 'show-login', 'sign-out', 'language', 'select', 'new', 'upload', 'rename', 'share', 'people', 'delete', 'clear', 'clear-banner', 'retry', 'update:newMember', 'add-member', 'remove-member', 'claim', 'unclaim', 'refresh', 'submit', 'remove-expense', 'edit', 'update:displayCurrency', 'show-members', 'update:activeTab'])
 const page = ref(null)
 watch(() => [props.activeTab, props.activeId], () => { if (page.value) page.value.scrollTop = 0 })
+const mobileIcons = {
+  expenses: 'M7 3h10v18l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4V3zm3 5h4m-4 4h4m-4 4h3',
+  settlement: 'M4 8h13m0 0l-3-3m3 3l-3 3M20 16H7m0 0l3-3m-3 3l3 3',
+}
+const mobileIcon = tab => mobileIcons[tab.key] || tab.iconPath
 function toggleParticipant(member) {
   const idx = props.newExpense.sharedWith.indexOf(member)
   if (idx === -1) props.newExpense.sharedWith.push(member)
@@ -126,7 +131,11 @@ function toggleParticipant(member) {
 }
 </script>
 <style scoped>
-.mobile-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+.mobile-shell { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
 .mobile-page { overscroll-behavior-y: contain; scroll-padding-block: 1rem 5rem; }
-.mobile-nav { padding-bottom: env(safe-area-inset-bottom); }
+.mobile-nav { padding-bottom: env(safe-area-inset-bottom); background: var(--bg); color: var(--text); }
+.mobile-nav .is-active { color: var(--danger); }
+@media (prefers-color-scheme: dark) {
+  .mobile-nav .is-active { color: var(--primary); }
+}
 </style>

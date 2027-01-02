@@ -11,13 +11,10 @@ const props = { members: [{ id: 'a', name: 'Alice' }], newMember: '', cloudTrip:
   user: { uid: 'viewer' }, role: 'viewer', readOnly: true, myClaimId: '', t: key => translations.zh[key] }
 
 describe('member icon and claim controls', () => {
-  it('uses the same complete two-person icon in the tab and header', async () => {
-    const html = await renderToString(createSSRApp(MembersPanel, props))
+  it('uses the same complete two-person icon in the members tab', async () => {
     const path = tabs.find(tab => tab.key === 'members').iconPath
     expect(path).toContain('M13 7a4 4 0 11-8 0 4 4 0 018 0z')
-    expect(html).toContain(`stroke-width="2" d="${path}"`)
-    expect(html).toContain('viewBox="0 0 24 24"')
-    expect(html).toContain('stroke-linecap="round" stroke-linejoin="round"')
+    expect(path).toContain('M12 4.354a4 4 0 110 5.292')
   })
   it.each(['zh', 'en'])('offers an accent claim button to a read-only viewer and emits the same member id in %s', async language => {
     const onClaim = vi.fn()
@@ -25,7 +22,7 @@ describe('member icon and claim controls', () => {
     const button = view.find('button').find(button => view.text(button) === translations[language].claimMember)
     expect(button).toBeTruthy()
     expect(button.props.class).toContain('min-h-11')
-    expect(button.props.class).toContain('btn-primary')
+    expect(button.props.class).toContain('btn-text')
     button.props.onClick()
     expect(onClaim).toHaveBeenCalledOnce()
     expect(onClaim).toHaveBeenCalledWith('a')

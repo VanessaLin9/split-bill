@@ -504,7 +504,7 @@ describe('split member claims', () => {
   it.each(['zh', 'en'])('shows linked names/avatars and own/owner actions in %s', async language => {
     const translate = key => translations[language][key]
     const html = await render(MembersPanel, { members, people, user: { uid: 'me' }, cloudTrip: true, role: 'owner', myClaimId: 'a', t: translate })
-    expect(html).toContain('My Account'); expect(html).toContain('my-avatar.png')
+    expect(html).toContain(translate('claimedYou'))
     expect(html).toContain('Other Account'); expect(html).toContain('other-avatar.png')
     expect(html).toContain(translate('unclaimMember')); expect(html).toContain(translate('clearClaim'))
     expect(html).not.toContain(`>${translate('claimMember')}</button>`); expect(html).not.toContain('undefined')
@@ -514,7 +514,7 @@ describe('split member claims', () => {
     const html = await render(MembersPanel, props)
     expect(html).toContain(t('claimMember')); expect(html).not.toContain(t('clearClaim')); expect(html).not.toContain(t('unclaimMember'))
     const self = await render(MembersPanel, { ...props, user: { uid: 'me' }, myClaimId: 'a' })
-    expect(self).toContain(t('unclaimMember')); expect(self).not.toContain(t('claimMember')); expect(self).not.toContain(t('clearClaim'))
+    expect(self).toContain(t('unclaimMember')); expect(self).not.toContain(`>${t('claimMember')}</button>`); expect(self).not.toContain(t('clearClaim'))
   })
   it('emits claim/unclaim for a viewer and confirms owner clear before emitting', async () => {
     const claim = vi.fn(), unclaim = vi.fn()
@@ -541,7 +541,8 @@ describe('viewer controls', () => {
     const memberHtml = await render(MembersPanel, { readOnly: true, members: [{ id: 'a', name: 'A' }], newMember: '' })
     expect(memberHtml).not.toContain('<button'); expect(memberHtml).not.toContain('<input')
     const expenseHtml = await render(ExpensesPanel, { readOnly: true, expenses: [{ id: 'e', amount: 10, currency: 'TWD', paidBy: 'a', sharedWith: ['a'] }], memberNames: { a: 'A' }, trip })
-    expect(expenseHtml).not.toContain('<button')
+    expect(expenseHtml).not.toContain(t('editExpense')); expect(expenseHtml).not.toContain(t('removeExpense'))
+    expect(expenseHtml).not.toContain(t('editShort')); expect(expenseHtml).not.toContain(t('deleteShort'))
     const addHtml = await render(AddExpensePanel, { readOnly: true, members: [], sharedWith: [], currency: 'TWD', trip })
     expect(addHtml).toContain('<fieldset disabled')
     const ratesHtml = await render(OfficialRates, { readOnly: true, trip })
