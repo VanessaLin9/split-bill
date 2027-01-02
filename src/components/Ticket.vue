@@ -1,6 +1,6 @@
 <template>
   <div class="ticket">
-    <div class="min-w-0">
+    <div class="ticket-main min-w-0">
       <div class="ticket-title break-words">{{ title }}</div>
       <div v-if="subtitle" class="ticket-sub break-words">{{ subtitle }}</div>
     </div>

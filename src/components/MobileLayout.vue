@@ -126,7 +126,7 @@ function toggleParticipant(member) {
 }
 </script>
 <style scoped>
-.mobile-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); background: var(--bg); color: var(--text); }
+.mobile-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
 .mobile-page { overscroll-behavior-y: contain; scroll-padding-block: 1rem 5rem; }
 .mobile-nav { padding-bottom: env(safe-area-inset-bottom); }
 </style>

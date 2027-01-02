@@ -58,12 +58,16 @@ html, body {
 }
 
 /* 手機外層固定一個畫面高，權限橫幅佔位後由 MobileLayout 填滿剩下高度（PR #22）。 */
+/* 上、左、右 safe-area 加在這一層，權限橫幅才不會被瀏海擋住（PR #22）。 */
 .mobile-app {
   height: 100vh;
   height: 100svh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 body {
@@ -271,11 +275,11 @@ textarea:focus-visible,
 }
 
 /* 票券金額前虛線；淺色在虛線上下缺口，深色沒有缺口。放在卡片裡時改淺底，避免和卡片同色（PR #22）。 */
+/* 標題區撐滿剩餘寬度，虛線固定貼在金額左側；金額區最小寬度一致，上下票券才對得齊（PR #22）。 */
 .ticket {
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.85rem;
   min-height: 72px;
   padding: 0.9rem 1.1rem;
@@ -284,6 +288,8 @@ textarea:focus-visible,
   border: 1px solid var(--line);
   border-radius: 14px;
 }
+
+.ticket-main { flex: 1 1 auto; }
 
 .ticket-perf {
   position: relative;
@@ -321,7 +327,7 @@ textarea:focus-visible,
 
 .ticket-title { font-weight: 700; }
 .ticket-sub { color: var(--muted); font-size: 0.85rem; }
-.ticket-amount { font-weight: 700; font-size: 1.15rem; }
+.ticket-amount { min-width: 6.5rem; font-weight: 700; font-size: 1.15rem; text-align: right; }
 
 .app-select {
   display: inline-flex;
