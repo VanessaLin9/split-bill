@@ -15,7 +15,7 @@ it('auto-dismisses at four seconds, supports tap dismissal, and clears timers on
   const view = mount({ render: () => h(Host, { toasts: toast.toasts.value, t: key => translations.zh[key], onDismiss: toast.dismiss }) })
   toast.show('tripDeletedToast', { name: 'Taipei' }); await nextTick()
   expect(view.text()).toContain('旅程 Taipei 已刪除')
-  expect(view.find('div')[0].props.role).toBe('status'); expect(view.find('div')[0].props['aria-live']).toBe('polite')
+  expect(view.find('div')[0].props.role).toBe('alert'); expect(view.find('div')[0].props['aria-live']).toBe('assertive')
   await vi.advanceTimersByTimeAsync(3999); expect(toast.toasts.value).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(1); expect(view.find('button')).toHaveLength(0)
   toast.show('tripDeletedToast', { name: 'Tokyo' }); await nextTick()

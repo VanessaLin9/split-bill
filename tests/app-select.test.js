@@ -81,7 +81,7 @@ describe('AppSelect', () => {
     setup(); trigger.props.onClick(); await nextTick()
     let style = view.find('ul')[0].props.style
     expect(style.top).toBe('88px'); expect(parseFloat(style.maxHeight)).toBeLessThanOrEqual(280)
-    expect(view.find('ul')[0].props.class).toContain('z-[100]'); expect(trigger.props.class).toContain('min-h-11')
+    expect(view.find('ul')[0].props.class).toContain('z-[100]'); expect(trigger.props.class).toContain('min-h-12')
     trigger.getBoundingClientRect = () => ({ top: 600, bottom: 644, left: 340, width: 200 })
     window.dispatchEvent(new Event('resize')); await nextTick()
     style = view.find('ul')[0].props.style

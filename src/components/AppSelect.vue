@@ -2,21 +2,32 @@
   <button v-bind="$attrs" ref="trigger" :id="triggerId" type="button" :disabled="disabled" :aria-label="ariaLabel"
     role="combobox" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="open ? listId : undefined" :aria-owns="open ? listId : undefined"
     :aria-activedescendant="open && activeIndex >= 0 ? optionId(activeIndex) : undefined"
-    class="app-select inline-flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-lg border border-white/20 bg-slate-800 px-3 py-2 text-left text-white shadow-sm hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+    class="app-select min-h-12" :class="$attrs.class"
     @click="toggle" @keydown="keydown" @blur="close()">
-    <span class="truncate">{{ selected?.label ?? placeholder }}</span>
+    <span class="flex min-w-0 items-center gap-2 truncate">
+      <MemberCircle v-if="selected?.avatar" :name="selected.avatar" />
+      <span class="truncate">{{ selected?.triggerLabel ?? selected?.label ?? placeholder }}</span>
+    </span>
     <svg aria-hidden="true" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9 6 6 6-6" /></svg>
   </button>
   <Teleport to="body">
     <ul v-if="open" ref="panel" :id="listId" role="listbox" :aria-label="ariaLabel" :aria-labelledby="ariaLabel ? undefined : triggerId"
-      :style="panelStyle" class="fixed z-[100] m-0 overflow-y-auto overscroll-contain rounded-xl border border-white/20 bg-slate-800 p-1 text-white shadow-2xl"
+      :style="panelStyle" class="app-select-panel z-[100]"
       @pointerdown.prevent>
       <li v-for="(option, index) in options" :id="optionId(index)" :key="index" role="option"
+        :data-label="option.matchLabel || option.triggerLabel || option.label"
         :aria-selected="Object.is(option.value, modelValue)" :aria-disabled="!!option.disabled"
-        class="flex min-h-11 items-center justify-between gap-3 rounded-lg px-3 py-2 break-words"
-        :class="[option.disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer', index === activeIndex ? 'bg-blue-600' : '']"
+        class="app-select-option"
+        :class="[option.disabled ? 'is-disabled' : 'cursor-pointer', index === activeIndex ? 'is-active' : '']"
         @pointermove="!option.disabled && (activeIndex = index)" @click.stop="choose(index)">
-        <span>{{ option.label }}</span><span v-if="Object.is(option.value, modelValue)" aria-hidden="true">✓</span>
+        <span class="flex min-w-0 items-center gap-2">
+          <MemberCircle v-if="option.avatar" :name="option.avatar" :selected="Object.is(option.value, modelValue)" />
+          <span class="min-w-0">
+            <span class="block truncate">{{ option.label }}</span>
+            <span v-if="option.hint" class="app-select-hint">{{ option.hint }}</span>
+          </span>
+        </span>
+        <span v-if="Object.is(option.value, modelValue)" aria-hidden="true">✓</span>
       </li>
     </ul>
   </Teleport>
@@ -24,6 +35,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import MemberCircle from './MemberCircle.vue'
 defineOptions({ inheritAttrs: false })
 const props = defineProps({
   modelValue: [String, Number, Boolean], options: { type: Array, default: () => [] },
@@ -41,20 +53,18 @@ function position() {
   const top = viewport?.offsetTop || 0, left = viewport?.offsetLeft || 0
   const height = viewport?.height || window.innerHeight, width = viewport?.width || window.innerWidth
   const below = Math.max(0, top + height - rect.bottom - 12), above = Math.max(0, rect.top - top - 12)
-  const desired = Math.min(280, props.options.length * 44 + 10)
+  const desired = Math.min(280, props.options.length * 48 + 10)
   const up = below < desired && above > below, available = up ? above : below
   const panelWidth = Math.min(Math.max(rect.width, 160), width - 24)
   panelStyle.value = { width: `${panelWidth}px`, maxHeight: `${Math.min(280, available)}px`,
     left: `${Math.max(left + 12, Math.min(rect.left, left + width - panelWidth - 12))}px`,
     top: up ? undefined : `${rect.bottom + 4}px`,
-    // Anchor the bottom when flipped so wrapped labels cannot overlap the trigger.
     bottom: up ? `${window.innerHeight - rect.top + 4}px` : undefined }
 }
 function reveal() {
   nextTick(() => panel.value?.querySelector?.(`[id="${optionId(activeIndex.value)}"]`)?.scrollIntoView?.({ block: 'nearest' }))
 }
 function show(last = false) {
-  // Fieldset disabling also applies to our trigger, including inside forms.
   if (props.disabled || trigger.value?.matches?.(':disabled')) return
   const selectedIndex = props.options.findIndex(option => Object.is(option.value, props.modelValue) && !option.disabled)
   activeIndex.value = selectedIndex >= 0 ? selectedIndex : (last ? enabled.value.at(-1) : enabled.value[0]) ?? -1

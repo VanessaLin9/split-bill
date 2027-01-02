@@ -32,7 +32,7 @@ function mount(component, props) {
   ConfirmDialog.render = withRender(ConfirmDialog, confirmSource).render
   const view = mountVue(component, props)
   return { ...view, click: label => {
-    const button = view.find('button').find(el => view.text(el) === label)
+    const button = view.find('button').find(el => view.text(el) === label || el.props['aria-label'] === label)
     expect(button, label).toBeTruthy(); button.props.onClick()
   } }
 }
@@ -320,11 +320,11 @@ describe('collaboration dialogs', () => {
     for (const [index, role] of ['editor', 'viewer'].entries()) {
       const button = buttons[index], row = button.parent, card = row.parent
       expect(button.props.class).toContain('min-h-11')
-      expect(button.props.class).toContain('bg-white')
+      expect(button.props.class).toContain('btn-primary')
       expect(row.props.class).toContain('justify-between')
       expect(view.find('h3', row)[0].children.some(child => child.text === translate(role))).toBe(true)
       expect(view.find('p', row)[0].text).toBe(translate(role + 'RoleHint'))
-      expect(card.props.class).toContain(role === 'editor' ? 'border-blue-300/40' : 'border-slate-400/40')
+      expect(card.props.class).toContain('border-line')
     }
     buttons[1].props.onClick(); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'viewer', 'Trip', user, [], 7)
@@ -343,7 +343,7 @@ describe('collaboration dialogs', () => {
     view.click(translate('copyLink')); await tick()
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#join=t.copy-me'))
     const copied = view.find('button').find(button => button.text === translate('copiedInline'))
-    expect(copied).toBeTruthy(); expect(copied.props.class).toContain('w-full'); expect(copied.props.class).toContain('bg-white')
+    expect(copied).toBeTruthy(); expect(copied.props.class).toContain('w-full'); expect(copied.props.class).toContain('btn-primary')
     expect(view.find('p').some(p => [translate('copiedInline'), translate('copied')].includes(p.text))).toBe(false)
     expect(view.find('p').filter(p => p.props.role === 'status')).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(1999); await tick()

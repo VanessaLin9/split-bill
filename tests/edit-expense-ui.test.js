@@ -16,7 +16,7 @@ const expense = { id: 'one', description: 'Meal', paidBy: 'b', sharedWith: ['a']
 let view
 MenuDialog.render = withRender(MenuDialog, menuSource).render
 const field = label => [...view.find('input'), ...view.find('button')].find(el => el.props['aria-label'] === t(label))
-const button = label => view.find('button').find(el => view.text(el) === t(label))
+const button = label => view.find('button').find(el => view.text(el) === t(label) || el.props['aria-label'] === t(label))
 const submit = () => view.find('form')[0].props.onSubmit({ preventDefault() {} })
 afterEach(() => { view?.unmount(); view = null; vi.unstubAllGlobals() })
 

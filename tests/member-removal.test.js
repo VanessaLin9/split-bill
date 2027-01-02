@@ -31,11 +31,11 @@ async function setup() {
   // Run the actual App setup/lifecycle, with a minimal render to access its removal
   // handler without mounting unrelated panels or requiring a browser DOM.
   const renderer = createRenderer({ createElement: () => ({}), insert() {}, remove() {}, patchProp() {} })
-  let remove
-  const app = renderer.createApp({ ...App, render(_ctx, _cache, $props, $setup) { remove = $setup.handleRemoveMember; return h('div') } })
+  let remove, toasts
+  const app = renderer.createApp({ ...App, render(_ctx, _cache, $props, $setup) { remove = $setup.handleRemoveMember; toasts = $setup.toasts; return h('div') } })
   app.provide(ssrContextKey, {}); app.mount({})
   unmount = () => { app.unmount(); source.endCloudSession() }
-  return { source, writer, remove, sync: session.sync, auth: session.auth, member: source.members.value[0] }
+  return { source, writer, remove, sync: session.sync, auth: session.auth, member: source.members.value[0], toasts }
 }
 
 it.each(['paidBy', 'sharedWith'])('blocks deleting a claimed row referenced by %s before unclaiming', async field => {
@@ -46,7 +46,8 @@ it.each(['paidBy', 'sharedWith'])('blocks deleting a claimed row referenced by %
   await s.remove(s.member)
   expect(s.sync.unclaimMember).not.toHaveBeenCalled()
   expect(s.source.members.value.some(member => member.id === s.member.id)).toBe(true)
-  expect(s.writer).not.toHaveBeenCalled(); expect(alert).toHaveBeenCalledOnce()
+  expect(s.writer).not.toHaveBeenCalled(); expect(alert).not.toHaveBeenCalled()
+  expect(s.toasts.some(toast => toast.key === 'memberInUse')).toBe(true)
 })
 
 it.each([true, false])('tries unclaim before deleting an unused row and tolerates result %s', async result => {

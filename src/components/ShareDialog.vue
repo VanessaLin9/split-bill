@@ -1,43 +1,46 @@
 <template>
-  <div v-if="open && canShare" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3" @click.self="$emit('close')" @keydown.esc.stop="$emit('close')">
-    <section ref="panel" role="dialog" aria-modal="true" :aria-label="t('shareTrip')" tabindex="-1" class="share-panel w-full min-w-0 max-w-lg overflow-y-auto rounded-2xl bg-slate-900 border border-white/20 p-4 text-white shadow-xl" @keydown.tab="trapFocus($event, panel)">
+  <div v-if="open && canShare" class="dialog-overlay z-50" @click.self="$emit('close')" @keydown.esc.stop="$emit('close')">
+    <section ref="panel" role="dialog" aria-modal="true" :aria-label="t('shareTrip')" tabindex="-1" class="share-panel dialog-panel overflow-y-auto" @keydown.tab="trapFocus($event, panel)">
       <div class="flex items-start justify-between gap-3 mb-4">
-        <h2 class="min-w-0 break-words text-lg font-semibold">{{ t('shareTrip') }} · {{ name || t('untitled') }}</h2>
-        <button class="min-h-11 shrink-0 rounded-lg border border-white/20 px-3 hover:bg-white/10" @click="$emit('close')">{{ t('close') }}</button>
+        <h2 class="min-w-0 break-words text-lg font-semibold text-ink">{{ t('shareTrip') }} · {{ name || t('untitled') }}</h2>
+        <button type="button" class="dialog-close" :aria-label="t('close')" @click="$emit('close')">
+          <span aria-hidden="true">×</span>
+          <span class="sr-only">{{ t('close') }}</span>
+        </button>
       </div>
-      <p class="text-sm leading-relaxed text-blue-100 mb-3">{{ t('inviteNotice') }}</p>
-      <p class="text-xs leading-relaxed text-white/60 mb-4">{{ t(role === 'editor' ? 'editorInviteScope' : 'ownerInviteScope') }}</p>
+      <p class="text-sm leading-relaxed text-mute mb-3">{{ t('inviteNotice') }}</p>
+      <p class="text-xs leading-relaxed text-mute mb-4">{{ t(role === 'editor' ? 'editorInviteScope' : 'ownerInviteScope') }}</p>
       <label class="flex flex-wrap items-center gap-3 text-sm mb-4">
         {{ t('inviteExpiry') }}
         <AppSelect v-model="expiresInDays" @update:model-value="expiryChanged = true" :aria-label="t('inviteExpiry')" :disabled="busy && !loading" :options="[...[1, 7, 30].map(days => ({ value: days, label: days === 1 ? t('expiryDay') : t('expiryDays').replace('{days}', days) })), { value: null, label: t('noExpiry') }]" />
       </label>
-      <div v-for="role in ['editor', 'viewer']" :key="role" class="mb-4 border border-l-4 rounded-xl p-3 space-y-3" :class="role === 'editor' ? 'border-blue-300/40 bg-blue-300/5' : 'border-slate-400/40 bg-white/5'">
+      <div v-for="role in ['editor', 'viewer']" :key="role" class="mb-4 border border-l-4 rounded-xl p-3 space-y-3 border-line bg-soft">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
-            <h3 class="flex items-center gap-2 font-semibold"><span aria-hidden="true" :class="role === 'editor' ? 'text-blue-200' : 'text-slate-300'">{{ role === 'editor' ? '✎' : '◉' }}</span>{{ t(role) }}</h3>
-            <p class="mt-1 text-xs text-white/70">{{ t(role === 'editor' ? 'editorRoleHint' : 'viewerRoleHint') }}</p>
+            <h3 class="flex items-center gap-2 font-semibold text-ink"><span aria-hidden="true">{{ role === 'editor' ? '✎' : '◉' }}</span>{{ t(role) }}</h3>
+            <p class="mt-1 text-xs text-mute">{{ t(role === 'editor' ? 'editorRoleHint' : 'viewerRoleHint') }}</p>
           </div>
-          <button v-if="!active(role).length" :disabled="busy" class="min-h-11 ml-auto rounded-lg bg-white px-4 text-sm font-semibold text-slate-900 hover:bg-slate-200 disabled:opacity-50" @click="create(role)">{{ t('createLink') }}</button>
+          <button v-if="!active(role).length" :disabled="busy" class="btn btn-primary min-h-11 ml-auto text-sm" @click="create(role)">{{ t('createLink') }}</button>
         </div>
-        <div v-for="invite in active(role)" :key="invite.token" class="space-y-2 border-t border-white/10 pt-3" :class="isExpired(invite) ? 'text-white/40' : ''">
-          <p v-if="invite.createdBy && invite.createdBy !== user?.uid" class="text-xs text-blue-100">{{ t('createdBy') }}: {{ creator(invite.createdBy) }}</p>
-          <input readonly :aria-label="t(role)" :value="link(invite.token)" class="min-h-11 w-full min-w-0 bg-slate-800 border border-white/10 px-3 rounded-lg text-xs" @focus="$event.target.select()" />
-          <p class="text-xs" :class="isExpired(invite) ? 'text-white/40' : 'text-white/60'">{{ expiryLabel(invite) }}</p>
-          <button v-if="!isExpired(invite)" :disabled="busy" class="min-h-11 w-full rounded-lg bg-white px-4 text-sm font-semibold text-slate-900 hover:bg-slate-200 disabled:opacity-50" @click="copy(invite.token)">{{ t(copiedToken === invite.token ? 'copiedInline' : 'copyLink') }}</button>
+        <div v-for="invite in active(role)" :key="invite.token" class="space-y-2 border-t border-line pt-3" :class="isExpired(invite) ? 'text-mute' : 'text-ink'">
+          <p v-if="invite.createdBy && invite.createdBy !== user?.uid" class="text-xs text-mute">{{ t('createdBy') }}: {{ creator(invite.createdBy) }}</p>
+          <input readonly :aria-label="t(role)" :value="link(invite.token)" class="field text-xs" @focus="$event.target.select()" />
+          <p class="text-xs text-mute">{{ expiryLabel(invite) }}</p>
+          <button v-if="!isExpired(invite)" :disabled="busy" class="btn btn-primary min-h-11 w-full text-sm" @click="copy(invite.token)">{{ t(copiedToken === invite.token ? 'copiedInline' : 'copyLink') }}</button>
           <template v-if="canManage(invite)">
             <div class="flex flex-wrap gap-2 text-sm">
-              <button :disabled="busy" class="min-h-11 rounded-lg border border-red-300/30 px-3 text-red-200 hover:bg-red-300/10 disabled:opacity-50" @click="requestConfirmation('revoke', invite)">{{ t('revokeLink') }}</button>
-              <button :disabled="busy" class="min-h-11 rounded-lg border border-white/20 px-3 text-white/80 hover:bg-white/10 disabled:opacity-50" @click="requestConfirmation('regenerate', invite)">{{ t('regenerateLink') }}</button>
+              <button :disabled="busy" class="btn btn-danger" @click="requestConfirmation('revoke', invite)">{{ t('revokeLink') }}</button>
+              <button :disabled="busy" class="btn btn-secondary" @click="requestConfirmation('regenerate', invite)">{{ t('regenerateLink') }}</button>
             </div>
-            <p class="text-xs leading-relaxed text-white/60">{{ t('revokeLinkHint') }}</p>
+            <p class="text-xs leading-relaxed text-mute">{{ t('revokeLinkHint') }}</p>
           </template>
         </div>
       </div>
-      <details v-if="visibleInvites.some(invite => invite.revoked)" class="text-xs text-white/60 mb-4">
+      <details v-if="visibleInvites.some(invite => invite.revoked)" class="text-xs text-mute mb-4">
         <summary class="min-h-11 cursor-pointer py-3">{{ t('revokedLinks') }}</summary>
         <p v-for="invite in visibleInvites.filter(invite => invite.revoked)" :key="invite.token" class="break-all py-1">{{ t(invite.role) }} · {{ invite.token }}<span v-if="invite.createdBy && invite.createdBy !== user?.uid"> · {{ t('createdBy') }}: {{ creator(invite.createdBy) }}</span></p>
       </details>
-      <p v-if="error" role="alert" class="mb-4 text-amber-200">{{ error }}</p>
+      <p v-if="error" role="alert" class="mb-4 text-danger">{{ error }}</p>
     </section>
     <div v-if="confirmation" ref="confirmPanel" @click="dismissConfirmation" @keydown="confirmationKeydown">
       <ConfirmDialog :open="true" :title="t(confirmation.type === 'revoke' ? 'revokeLink' : 'regenerateLink')" :message="t(confirmation.type === 'revoke' ? 'revokeLinkConfirm' : 'regenerateLinkConfirm')" :busy="busy" :t="t" @cancel="confirmation = null" @confirm="confirmAction" />

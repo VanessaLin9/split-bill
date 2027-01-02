@@ -3,7 +3,8 @@
 @tailwind utilities;
 
 body {
-    color: black;
+  color: var(--text);
+  background: var(--bg);
 }
 /* Mobile uses one viewport and one scroll pane; dialogs stay above its nav. */
 @media (max-width: 1023px) {

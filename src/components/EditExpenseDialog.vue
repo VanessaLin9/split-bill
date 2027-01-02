@@ -2,42 +2,45 @@
   <MenuDialog :title="t('editExpenseTitle')" :t="t" contained @close="$emit('close')">
     <form class="flex min-h-0 flex-col" @submit.prevent="save">
       <div class="min-h-0 overflow-y-auto space-y-4 pb-4">
-        <label class="block text-sm">{{ t('description') }}
-          <input :aria-label="t('description')" :value="draft.description" @input="draft.description = $event.target.value" class="edit-field" />
+        <label class="block text-sm text-ink">{{ t('description') }}
+          <input :aria-label="t('description')" :value="draft.description" @input="draft.description = $event.target.value" class="field mt-2" />
         </label>
-        <label class="block text-sm">{{ t('payer') }}
-          <AppSelect :aria-label="t('payer')" v-model="draft.paidBy" :disabled="readOnly" :options="trip.members.map(member => ({ value: member.id, label: member.name }))" class="w-full" />
+        <label class="block text-sm text-ink">{{ t('payer') }}
+          <AppSelect :aria-label="t('payer')" v-model="draft.paidBy" :disabled="readOnly" :options="payerOptions(trip.members)" class="mt-2 w-full" />
         </label>
-        <label class="block text-sm">{{ t('currency') }}
-          <AppSelect :aria-label="t('currency')" v-model="draft.currency" :disabled="readOnly" :options="SUPPORTED_CURRENCIES.map(code => ({ value: code, label: code }))" class="w-full" />
+        <label class="block text-sm text-ink">{{ t('currency') }}
+          <AppSelect :aria-label="t('currency')" v-model="draft.currency" :disabled="readOnly" :options="currencyOptions(t)" class="mt-2 w-full" />
         </label>
-        <p v-if="missingRate" role="alert" class="text-sm text-amber-200">{{ t('noRateForExpense') }}</p>
-        <label class="block text-sm">{{ t('amount') }}
-          <input :aria-label="t('amount')" :value="draft.amount" @input="draft.amount = $event.target.value" type="number" inputmode="decimal" min="0" :step="CURRENCIES[draft.currency] === 0 ? 1 : 0.01" class="edit-field" />
+        <p v-if="missingRate" role="alert" class="text-sm text-danger">{{ t('noRateForExpense') }}</p>
+        <label class="block text-sm text-ink">{{ t('amount') }}
+          <input :aria-label="t('amount')" :value="draft.amount" @input="draft.amount = $event.target.value" type="number" inputmode="decimal" min="0" :step="CURRENCIES[draft.currency] === 0 ? 1 : 0.01" class="field mt-2" :class="{ 'field-error': !validExpense(draft, trip) }" />
         </label>
         <fieldset class="space-y-2">
-          <legend class="text-sm mb-2">{{ t('participants') }}</legend>
-          <label v-for="member in trip.members" :key="member.id" class="flex min-h-11 items-center gap-3 rounded-lg border border-white/20 px-3 py-2">
+          <legend class="text-sm mb-2 text-ink">{{ t('participants') }}</legend>
+          <label v-for="member in trip.members" :key="member.id" class="flex min-h-11 items-center gap-3 rounded-lg border border-line px-3 py-2 text-ink">
             <input type="checkbox" :value="member.id" :checked="draft.sharedWith.includes(member.id)" @change="toggle(member.id)" />
+            <MemberCircle :name="member.name" :selected="draft.sharedWith.includes(member.id)" />
             {{ member.name }}
           </label>
         </fieldset>
-        <p v-if="!validExpense(draft, trip)" role="alert" class="text-sm text-amber-200">{{ t('invalidExpense') }}</p>
+        <p v-if="!validExpense(draft, trip)" role="alert" class="text-sm text-danger">{{ t('invalidExpense') }}</p>
       </div>
-      <div class="shrink-0 flex gap-2 border-t border-white/20 bg-slate-900 pt-3">
-        <button type="button" class="min-h-11 flex-1 rounded-lg border border-white/20 px-3" @click="$emit('close')">{{ t('cancel') }}</button>
-        <button type="submit" :disabled="readOnly || !candidate" class="min-h-11 flex-1 rounded-lg bg-purple-600 px-3 disabled:opacity-50">{{ t('saveChanges') }}</button>
+      <div class="shrink-0 flex gap-2 border-t border-line bg-card pt-3">
+        <button type="button" class="btn btn-secondary min-h-11 flex-1" @click="$emit('close')">{{ t('cancel') }}</button>
+        <button type="submit" :disabled="readOnly || !candidate" class="btn btn-primary min-h-11 flex-1">{{ t('saveChanges') }}</button>
       </div>
     </form>
   </MenuDialog>
 </template>
 <script setup>
 import AppSelect from './AppSelect.vue'
+import MemberCircle from './MemberCircle.vue'
 import { computed, ref } from 'vue'
 import MenuDialog from './MenuDialog.vue'
-import { CURRENCIES, SUPPORTED_CURRENCIES } from '../config/currencies'
+import { CURRENCIES } from '../config/currencies'
 import { getOfficialRate } from '../lib/fx'
 import { editedExpense, validExpense } from '../lib/expense'
+import { currencyOptions, payerOptions } from '../lib/selectOptions'
 const props = defineProps({ expense: Object, trip: Object, readOnly: Boolean, t: Function })
 const emit = defineEmits(['close', 'save'])
 const draft = ref({ description: props.expense.description || '', paidBy: props.expense.paidBy,
@@ -52,6 +55,3 @@ function save() {
   if (!props.readOnly && candidate.value) emit('save', props.expense.id, { ...draft.value, sharedWith: [...draft.value.sharedWith] })
 }
 </script>
-<style scoped>
-.edit-field { display: block; width: 100%; min-height: 44px; margin-top: .5rem; border: 1px solid #ffffff33; border-radius: .5rem; background: #1e293b; padding: .5rem .75rem; }
-</style>

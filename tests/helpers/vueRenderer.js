@@ -3,6 +3,10 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { compile } from '@vue/compiler-dom'
 import AppSelect from '../../src/components/AppSelect.vue'
 import selectSource from '../../src/components/AppSelect.vue?raw'
+import MemberCircle from '../../src/components/MemberCircle.vue'
+import circleSource from '../../src/components/MemberCircle.vue?raw'
+import Ticket from '../../src/components/Ticket.vue'
+import ticketSource from '../../src/components/Ticket.vue?raw'
 
 // Vitest compiles SFCs for SSR; compile the same template for interaction tests.
 export function withRender(component, source) {
@@ -15,6 +19,8 @@ export function mount(component, props = {}) {
   const node = type => ({ type, props: {}, children: [] })
   // Give teleported dropdowns a separate body so clipping/layering is preserved.
   AppSelect.render = withRender(AppSelect, selectSource).render
+  MemberCircle.render = withRender(MemberCircle, circleSource).render
+  Ticket.render = withRender(Ticket, ticketSource).render
   const body = node('body')
   const renderer = Vue.createRenderer({
     querySelector: selector => selector === 'body' ? body : null,
@@ -44,7 +50,7 @@ export function selectTrigger(view, label) {
 export async function selectOption(view, label, text) {
   selectTrigger(view, label).props.onClick()
   await Vue.nextTick()
-  const option = view.find('li').find(el => el.props.role === 'option' && view.text(el).replace('✓', '').trim() === text)
+  const option = view.find('li').find(el => el.props.role === 'option' && (el.props['data-label'] === text || view.text(el).replace('✓', '').trim() === text))
   if (!option) throw new Error(`Missing option: ${text}`)
   option.props.onClick({ stopPropagation() {} })
   await Vue.nextTick()

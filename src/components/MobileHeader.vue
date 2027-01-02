@@ -1,9 +1,9 @@
 <template>
-  <header class="shrink-0 border-b border-white/10 bg-slate-900/80 text-white">
+  <header class="shrink-0 border-b border-line bg-card text-ink">
     <div class="flex min-w-0 items-center gap-2 px-3 py-1">
       <button :aria-label="t('myTrips')" aria-haspopup="dialog" :aria-expanded="menu === 'trips'" class="flex flex-1 min-w-0 min-h-11 items-center gap-2 text-left" @click="menu = 'trips'">
         <span class="truncate font-semibold">{{ busy && activeId ? t('cloudLoading') : name || t('untitled') }}</span>
-        <span v-if="local" class="shrink-0 rounded bg-white/10 px-1.5 py-1 text-[10px]">{{ t('localTrip') }}</span>
+        <span v-if="local" class="shrink-0 rounded bg-soft px-1.5 py-1 text-[10px]">{{ t('localTrip') }}</span>
         <span aria-hidden="true" class="shrink-0">⌄</span>
       </button>
       <button v-if="configured && !user" :disabled="authBusy" class="min-h-11 shrink-0 px-2 text-sm" @click="$emit('sign-in')">{{ t('signIn') }}</button>
@@ -17,17 +17,17 @@
   <MenuDialog v-if="menu" :title="t(menu === 'trips' ? 'myTrips' : configured && user ? 'accountMenu' : 'settings')" :t="t" @close="menu = ''">
     <template v-if="menu === 'trips'">
       <p class="break-words font-semibold mb-2">{{ name || t('untitled') }}</p>
-      <p class="text-sm text-blue-200 mb-3">{{ t(local ? 'localOnly' : role) }}</p>
+      <p class="text-sm text-mute mb-3">{{ t(local ? 'localOnly' : role) }}</p>
       <template v-if="configured && user && !cloudBlocked">
         <ul class="space-y-1 mb-3">
           <li v-for="item in trips" :key="item.id">
-            <button :disabled="busy" :aria-current="item.id === activeId ? 'true' : undefined" class="w-full min-h-11 rounded-lg px-3 py-2 text-left break-words border border-white/20" :class="item.id === activeId ? 'bg-blue-500/30' : ''" @click="act('select', item.id)">
+            <button :disabled="busy" :aria-current="item.id === activeId ? 'true' : undefined" class="w-full min-h-11 rounded-lg px-3 py-2 text-left break-words border border-line" :class="item.id === activeId ? 'bg-soft' : ''" @click="act('select', item.id)">
               {{ item.name || t('untitled') }} <span v-if="item.id === activeId">· {{ t('currentTrip') }}</span>
             </button>
           </li>
         </ul>
         <div class="flex flex-col gap-2 mb-4">
-          <p v-if="quotaMessage" role="status" class="text-amber-200">{{ quotaMessage }}</p>
+          <p v-if="quotaMessage" role="status" class="text-danger">{{ quotaMessage }}</p>
           <button :disabled="busy || !!quotaMessage" class="menu-action" @click="act('new')">{{ t('newTrip') }}</button>
           <button :disabled="busy" class="menu-action" @click="act('upload')">{{ t('uploadLocal') }}</button>
         </div>
@@ -35,21 +35,21 @@
       <h3 class="font-medium mb-2">{{ t('tripSettings') }}</h3>
       <form v-if="canRename" class="flex flex-wrap gap-2 mb-3" @submit.prevent="act('rename', draft)">
         <label class="w-full text-sm" for="mobile-trip-name">{{ t('tripName') }}</label>
-        <input id="mobile-trip-name" :value="draft" @input="draft = $event.target.value" :disabled="busy" class="min-w-0 flex-1 rounded border border-white/20 bg-slate-800 px-3 min-h-11" />
+        <input id="mobile-trip-name" :value="draft" @input="draft = $event.target.value" :disabled="busy" class="min-w-0 flex-1 rounded border border-line bg-soft px-3 min-h-11" />
         <button :disabled="busy" class="menu-action">{{ t('renameTrip') }}</button>
       </form>
       <div class="flex flex-col gap-2">
         <button v-if="cloud && canEdit" :disabled="busy" class="menu-action" @click="act('share')">{{ t('shareTrip') }}</button>
         <button v-if="cloud" :disabled="busy" class="menu-action" @click="act('people')">{{ t('accountMembers') }}</button>
         <button v-if="cloud && role !== 'owner'" :disabled="busy" class="menu-action" @click="act('people')">{{ t('leaveTrip') }}</button>
-        <button v-if="cloud && role === 'owner'" :disabled="busy" class="menu-action text-red-200" @click="act('delete')">{{ t('deleteTrip') }}</button>
-        <button v-if="!readOnly && (!activeId || role === 'owner')" :disabled="busy" class="menu-action text-red-200 border-red-300/40 bg-red-950/40" @click="act('restore')">{{ t('clearAllData') }}</button>
+        <button v-if="cloud && role === 'owner'" :disabled="busy" class="menu-action text-danger" @click="act('delete')">{{ t('deleteTrip') }}</button>
+        <button v-if="!readOnly && (!activeId || role === 'owner')" :disabled="busy" class="menu-action text-danger border-red-300/40 bg-red-950/40" @click="act('restore')">{{ t('clearAllData') }}</button>
       </div>
     </template>
     <div v-else class="space-y-3">
-      <div v-if="configured && user" class="break-words"><p>{{ user.displayName }}</p><p class="text-sm text-blue-200">{{ user.email }}</p></div>
+      <div v-if="configured && user" class="break-words"><p>{{ user.displayName }}</p><p class="text-sm text-mute">{{ user.email }}</p></div>
       <button v-if="cloudBlocked" class="menu-action w-full" @click="act('access')">{{ t('accessTitle') }}</button>
-      <button v-if="isAdmin" class="menu-action w-full" @click="act('admin')">{{ t('cloudUsers') }} <span class="rounded bg-blue-600 px-2">{{ pendingCount }}</span></button>
+      <button v-if="isAdmin" class="menu-action w-full" @click="act('admin')">{{ t('cloudUsers') }} <span class="rounded bg-primary px-2">{{ pendingCount }}</span></button>
       <button class="menu-action w-full" @click="$emit('language')">{{ t('language') }} · {{ language === 'zh' ? 'English' : '繁體中文' }}</button>
       <button v-if="configured && user" :disabled="authBusy" class="menu-action w-full" @click="act('sign-out')">{{ t('signOut') }}</button>
     </div>
@@ -74,5 +74,5 @@ async function act(action, value) {
 }
 </script>
 <style scoped>
-.menu-action { min-height: 44px; border: 1px solid #ffffff33; border-radius: .5rem; padding: .5rem .75rem; text-align: left; }
+.menu-action { min-height: 44px; border: 1px solid var(--line); border-radius: 12px; padding: .5rem .75rem; text-align: left; background: var(--muted-bg); color: var(--text); }
 </style>
