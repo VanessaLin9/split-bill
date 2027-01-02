@@ -24,7 +24,7 @@ export function mount(component, props = {}) {
   const body = node('body')
   const renderer = Vue.createRenderer({
     querySelector: selector => selector === 'body' ? body : null,
-    createElement: node, createText: text => ({ ...node('#text'), text }), createComment: () => node('#comment'),
+    createElement: type => ({ ...node(type), focus() { this.focused = true } }), createText: text => ({ ...node('#text'), text }), createComment: () => node('#comment'),
     setText: (el, text) => { el.text = text }, setElementText: (el, text) => { el.text = text; el.children = [] },
     patchProp: (el, key, old, value) => { el.props[key] = value },
     insert(el, parent, anchor) {

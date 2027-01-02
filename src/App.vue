@@ -1,5 +1,5 @@
 <template>
-  <div :class="isDesktop ? 'min-h-screen' : 'mobile-app'" :style="!isDesktop && viewportHeight ? { height: viewportHeight + 'px' } : undefined" class="bg-page relative overflow-hidden text-ink">
+  <div :class="isDesktop ? 'desktop-app' : 'mobile-app'" :style="!isDesktop && viewportHeight ? { height: viewportHeight + 'px' } : undefined" class="bg-page relative overflow-hidden text-ink">
     <AccessAdmin v-if="adminOpen && isAdmin" :rows="accessRows" :loading="adminLoading" :error="adminError" :busy="adminBusy" :t="t" @close="adminOpen = false" @decide="accessAdmin.decide" @retry="accessAdmin.retry" />
     <AccessBanner v-if="user && !accessBlocked && ['none', 'pending', 'error'].includes(accessStatus)" :status="accessStatus" :busy="accessBusy" :error="accessError" :t="t" @apply="access.request" @retry="access.retry" />
     <SyncDialog :quota-message="quotaMessage" :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
@@ -12,8 +12,9 @@
     <PeopleDialog v-if="peopleOpen && activeId" :open="peopleOpen" :trip-id="activeId" :name="trip.name" :people="people" :role="role" :user="user" :store="sync.store" :t="t" @close="peopleOpen = false" @leave="sync.leave" />
     <ConfirmDialog v-if="deleteOpen && role === 'owner' && activeId" :open="deleteOpen" :title="t('deleteTrip')" :message="t('deleteTripConfirm').replace('{name}', trip.name || t('untitled'))" :t="t" :busy="deleting" :error="syncError" @cancel="deleteOpen = false" @confirm="deleteCloudTrip" />
     <ClearDataDialog v-if="clearDataOpen && canClearData" :name="trip.name" :t="t" @cancel="clearDataOpen = false" @confirm="clearData" />
-    <EditExpenseDialog v-if="editingExpense && !readOnly" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
-    <DesktopLayout v-if="isDesktop"
+    <!-- 桌面改整列編輯，手機仍用原本彈窗（PR #23）。 -->
+    <EditExpenseDialog v-if="editingExpense && !readOnly && !isDesktop" :key="editingExpense.id" :expense="editingExpense" :trip="trip" :read-only="readOnly" :t="t" @close="editingId = ''" @save="saveExpense" />
+    <DesktopLayout v-if="isDesktop" ref="desktopLayout"
       :t="t" :language="language" :is-admin="isAdmin" :pending-count="pendingCount" :can-clear-data="canClearData" :sync-busy="syncBusy"
       :auth-configured="auth.configured" :access-blocked="accessBlocked" :user="user" :auth-busy="authBusy" :auth-error="authError"
       :quota-message="quotaMessage" :cloud-user="cloudUser" :read-only="readOnly" :cloud-trips="cloudTrips" :role="role" :active-id="activeId"
@@ -21,6 +22,7 @@
       :banner="banner" :members="members" :expenses="expenses" :total-label="totalLabel" :can-view-mine="canViewMine" :my-claim-id="myClaimId"
       :member-names="memberNames" :display-currency="displayCurrency" :can-claim-member="canClaimMember" :new-member="newMember" :claim-busy="claimBusy"
       :people="people" :new-expense="newExpense" :total-expenses="totalExpenses" :per-person-average="perPersonAverage" :expense-breakdown="expenseBreakdown" :final-settlements="finalSettlements"
+      :save-expense="saveExpense"
       @admin="adminOpen = true" @language="toggleLanguage" @clear="requestClearData" @open-cloud="entry.openCloud" @show-login="entry.showLogin" @sign-out="auth.signOut"
       @select="sync.selectTrip" @new="sync.newTrip" @rename="renameTrip" @retry="sync.retry" @share="shareOpen = true" @people="peopleOpen = true" @delete="deleteOpen = true" @upload="sync.uploadLocal"
       @refresh="refreshRates(true)" @clear-banner="banner = ''" @update:displayCurrency="displayCurrency = $event" @show-members="showMembers"
@@ -85,7 +87,12 @@ const { readOnly, trip, members, expenses, renameTrip, addMember: addTripMember,
 const editingId = ref('')
 const editingExpense = computed(() => expenses.value.find(expense => expense.id === editingId.value))
 function saveExpense(id, patch) {
-  if (updateExpense(id, patch)) editingId.value = ''
+  if (updateExpense(id, patch)) { editingId.value = ''; return true }
+  // 桌面整列編輯失敗時沿用既有提示文字，輸入內容留在該列（PR #22 提示條）。
+  // 失敗時回傳 false，讓整列編輯留在原處，不要清掉草稿（PR #23）。
+  if (isDesktop.value) toast.show(!patch?.sharedWith?.length ? 'pleaseSelectParticipants' :
+    getOfficialRate(patch?.currency, trip.value) === null ? 'noRateForExpense' : 'invalidExpense')
+  return false
 }
 watch([() => trip.value.id, readOnly], () => { editingId.value = '' })
 const auth = useAuth()
@@ -187,6 +194,7 @@ watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () =>
 
 // 1024px 仍是桌面／手機分界；版面內容在 DesktopLayout / MobileLayout，狀態留在這裡（PR #22）。
 const isDesktop = ref(typeof window !== 'undefined' && window.innerWidth >= 1024)
+const desktopLayout = ref(null)
 const activeTab = ref('add')
 const viewportHeight = ref(0)
 // Viewers can claim themselves too; match the members panel, independent of edit access.
@@ -204,7 +212,8 @@ watch(() => [canViewMine.value, activeId.value, myClaimId.value], ([visible, id,
 })
 function showMembers() {
   activeTab.value = 'members'
-  if (isDesktop.value) document.getElementById('desktop-members')?.scrollIntoView({ behavior: 'smooth' })
+  // 桌面版成員改由共用彈窗開啟，不再捲到並排面板（第 3 張才重排成員內容）（PR #23）。
+  if (isDesktop.value) desktopLayout.value?.openMembers?.()
 }
 
 const totalExpenses = computed(() => getTotal(expenses.value))

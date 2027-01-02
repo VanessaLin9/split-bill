@@ -260,6 +260,29 @@ textarea:focus-visible,
   color: var(--selected-text);
 }
 
+/* 選取且有金額時改顯示數字；依字數縮放，長金額只在逗號後換行，避免超出圓圈或從數字中間斷開（PR #23）。 */
+.member-circle.is-amount {
+  overflow: hidden;
+  letter-spacing: -0.03em;
+  padding: 0 1px;
+}
+.member-circle.is-amount-short { font-size: 0.875rem; }
+.member-circle.is-amount-mid { font-size: 0.75rem; }
+.member-circle.is-amount-long { font-size: 0.6875rem; }
+.member-circle.is-amount-tiny { font-size: 0.625rem; }
+/* 成員欄預設 nowrap，金額圓要覆寫才能在圓內換行（PR #23）。 */
+.ledger-table .col-member .member-circle.is-amount { white-space: normal; }
+
+.member-amount {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  line-height: 1.05;
+  text-align: center;
+}
+
 .member-circle .member-check {
   position: absolute;
   right: -2px;
@@ -419,4 +442,164 @@ textarea:focus-visible,
   padding: 0.75rem 1rem;
   text-align: left;
   box-shadow: 0 10px 24px rgb(0 0 0 / 0.18);
+}
+
+/* 桌面帳本列內的下拉維持 AppSelect 行為，觸發鈕改成列內精簡樣式；選單仍用共用面板（PR #22 元件）。 */
+.app-select-inline {
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  padding: 0.15rem 0.2rem;
+  border-radius: 8px;
+  gap: 0.25rem;
+}
+.app-select-inline .member-circle { display: none; }
+
+/* 外層 overflow-hidden 會讓 sticky 失效，改讓桌面殼層佔滿剩餘畫面高（PR #23）。 */
+.desktop-app {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.desktop-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+.desktop-sidebar {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 1.25rem 0.9rem;
+  background: var(--muted-bg);
+  border-right: 1px solid var(--line);
+}
+.desktop-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.5rem 1.75rem 2rem;
+}
+.ledger-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.ledger-scroll { overflow-x: auto; }
+/* 表格用內容寬，10 人才會左右捲；第一欄與最後一欄固定，避免最後一欄蓋住金額（PR #23）。 */
+.ledger-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ledger-table th,
+.ledger-table td {
+  padding: 0.7rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  background: var(--card);
+}
+.ledger-table th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+}
+.ledger-table .col-item {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 9.5rem;
+  width: 12.5rem;
+  max-width: 12.5rem;
+  text-align: left;
+  background: var(--card);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ledger-table .col-item .field { min-width: 0; }
+.ledger-table .col-payer,
+.ledger-table .col-amount { text-align: left; white-space: nowrap; }
+.ledger-table .col-payer { max-width: 8.5rem; }
+.ledger-table .col-member { min-width: 6.4rem; text-align: center; white-space: nowrap; }
+.ledger-table .col-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  min-width: 7.2rem;
+  text-align: right;
+  background: var(--card);
+  /* 次像素寬度時 sticky 欄可能蓋不到捲動區右緣，用同色陰影補上且不增加捲動寬（PR #23）。 */
+  box-shadow: 2px 0 0 var(--card);
+}
+.ledger-table tr.is-draft td { background: var(--muted-bg); }
+.ledger-table tr.is-draft .col-item,
+.ledger-table tr.is-draft .col-actions { background: var(--muted-bg); }
+.ledger-table tr.is-draft .col-actions { box-shadow: 2px 0 0 var(--muted-bg); }
+.ledger-table tr.is-editing td { background: var(--card); box-shadow: inset 0 1px 0 var(--selected), inset 0 -1px 0 var(--selected); }
+.ledger-table tr.is-editing .col-actions {
+  box-shadow: inset 0 1px 0 var(--selected), inset 0 -1px 0 var(--selected), 2px 0 0 var(--card);
+}
+.ledger-name {
+  display: block;
+  max-width: 7.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-pop {
+  position: absolute;
+  z-index: 30;
+  min-width: 12rem;
+  padding: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+}
+/* 花費列選單掛到 body，避免被後列 sticky 欄或表格外框裁切（PR #23）。 */
+.menu-pop-fixed {
+  position: fixed;
+  z-index: 90;
+}
+.menu-pop button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.menu-pop button.is-danger { color: var(--danger); }
+.sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.readonly-banner {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
 }
