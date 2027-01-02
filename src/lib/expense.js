@@ -1,12 +1,18 @@
 import { CURRENCIES, SUPPORTED_CURRENCIES } from '../config/currencies'
 import { getOfficialRate } from './fx'
 
-export function validExpense(expense, trip) {
-  const { amount, currency, paidBy, sharedWith, description } = expense
+// 金額檢查獨立出來，編輯畫面才不會在缺成員時把正確金額標成錯誤（PR #22）。
+export function validAmount(expense) {
+  const { amount, currency } = expense
   const number = Number(amount), factor = 10 ** CURRENCIES[currency]
-  const ids = new Set(trip.members.map(member => member.id))
   return amount !== '' && amount !== null && Number.isFinite(number) && number > 0 &&
-    SUPPORTED_CURRENCIES.includes(currency) && Number.isInteger(Math.round(number * factor * 1e8) / 1e8) &&
+    SUPPORTED_CURRENCIES.includes(currency) && Number.isInteger(Math.round(number * factor * 1e8) / 1e8)
+}
+
+export function validExpense(expense, trip) {
+  const { paidBy, sharedWith, description } = expense
+  const ids = new Set(trip.members.map(member => member.id))
+  return validAmount(expense) &&
     ids.has(paidBy) && Array.isArray(sharedWith) && sharedWith.length > 0 && sharedWith.every(id => ids.has(id)) &&
     (description === undefined || typeof description === 'string')
 }

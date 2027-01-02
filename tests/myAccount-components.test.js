@@ -35,7 +35,7 @@ describe('MyAccountPanel', () => {
     const baseHtml = await render({ expenses: [expenses[1]] })
     expect(baseHtml).not.toContain('約 ')
   })
-  it.each([['a', '該收', 'text-green-300'], ['c', '該付', 'text-red-300'], ['d', '已結清', 'text-green-300']])('renders %s net status %s', async (myClaimId, label, color) => {
+  it.each([['a', '該收', 'text-ink'], ['c', '該付', 'text-danger'], ['d', '已結清', 'text-ink']])('renders %s net status %s', async (myClaimId, label, color) => {
     const html = await render({ myClaimId })
     expect(html).toContain(label); expect(html).toContain(color)
   })

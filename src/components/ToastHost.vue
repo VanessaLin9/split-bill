@@ -1,6 +1,7 @@
 <template>
-  <div class="toast-host fixed inset-x-0 bottom-0 z-[110] flex flex-col items-center gap-2 pointer-events-none" role="status" aria-live="polite" aria-atomic="true">
-    <button v-for="toast in toasts" :key="toast.id" type="button" class="pointer-events-auto flex min-h-11 w-full max-w-md items-center justify-between gap-4 rounded-xl border border-white/20 bg-slate-800 px-4 py-3 text-left text-white shadow-xl" @click="$emit('dismiss', toast.id)">
+  <!-- 提示條要讓螢幕閱讀器立刻唸出，所以用 alert / assertive，不用較慢的 status（PR #22）。 -->
+  <div class="toast-host" role="alert" aria-live="assertive" aria-atomic="true">
+    <button v-for="toast in toasts" :key="toast.id" type="button" class="toast-item" @click="$emit('dismiss', toast.id)">
       <span class="break-words min-w-0">{{ message(toast) }}</span><span class="shrink-0" :aria-label="t('close')">×</span>
     </button>
   </div>

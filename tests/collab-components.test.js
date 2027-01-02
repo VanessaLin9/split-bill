@@ -32,7 +32,7 @@ function mount(component, props) {
   ConfirmDialog.render = withRender(ConfirmDialog, confirmSource).render
   const view = mountVue(component, props)
   return { ...view, click: label => {
-    const button = view.find('button').find(el => view.text(el) === label)
+    const button = view.find('button').find(el => view.text(el) === label || el.props['aria-label'] === label)
     expect(button, label).toBeTruthy(); button.props.onClick()
   } }
 }
@@ -320,11 +320,11 @@ describe('collaboration dialogs', () => {
     for (const [index, role] of ['editor', 'viewer'].entries()) {
       const button = buttons[index], row = button.parent, card = row.parent
       expect(button.props.class).toContain('min-h-11')
-      expect(button.props.class).toContain('bg-white')
+      expect(button.props.class).toContain('btn-primary')
       expect(row.props.class).toContain('justify-between')
       expect(view.find('h3', row)[0].children.some(child => child.text === translate(role))).toBe(true)
       expect(view.find('p', row)[0].text).toBe(translate(role + 'RoleHint'))
-      expect(card.props.class).toContain(role === 'editor' ? 'border-blue-300/40' : 'border-slate-400/40')
+      expect(card.props.class).toContain('border-line')
     }
     buttons[1].props.onClick(); await tick()
     expect(store.createInvite).toHaveBeenCalledWith('t', 'viewer', 'Trip', user, [], 7)
@@ -343,7 +343,7 @@ describe('collaboration dialogs', () => {
     view.click(translate('copyLink')); await tick()
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#join=t.copy-me'))
     const copied = view.find('button').find(button => button.text === translate('copiedInline'))
-    expect(copied).toBeTruthy(); expect(copied.props.class).toContain('w-full'); expect(copied.props.class).toContain('bg-white')
+    expect(copied).toBeTruthy(); expect(copied.props.class).toContain('w-full'); expect(copied.props.class).toContain('btn-primary')
     expect(view.find('p').some(p => [translate('copiedInline'), translate('copied')].includes(p.text))).toBe(false)
     expect(view.find('p').filter(p => p.props.role === 'status')).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(1999); await tick()
@@ -391,7 +391,7 @@ describe('collaboration dialogs', () => {
           const event = { key: 'Escape', stopPropagation: vi.fn() }
           overlay.props.onKeydown(event)
           wrapper.props.onKeydown(event)
-          expect(event.stopPropagation).toHaveBeenCalledOnce()
+          expect(event.stopPropagation).toHaveBeenCalled()
         } else {
           wrapper.firstElementChild = overlay
           wrapper.props.onClick({ target: overlay, currentTarget: wrapper })
@@ -466,6 +466,26 @@ describe('collaboration dialogs', () => {
     view.click(t('removeAccount')); await tick(); expect(store.removeMember).not.toHaveBeenCalled()
     view.click(t('confirm')); await tick(); expect(store.removeMember).toHaveBeenCalledWith('t', 'e')
     view.unmount()
+  })
+  it('closes only the nested confirm on Escape and ignores close while busy', async () => {
+    const onClose = vi.fn(), store = { setRole: vi.fn().mockResolvedValue(), removeMember: vi.fn().mockResolvedValue() }
+    const view = mount(components[2], { open: true, tripId: 't', role: 'owner', user: { uid: 'o' },
+      people: [{ uid: 'o', displayName: 'Owner', role: 'owner' }, { uid: 'e', displayName: 'Editor', role: 'editor' }], store, t, onClose })
+    await tick(); view.click(t('removeAccount')); await tick()
+    const confirm = view.find('div').find(el => String(el.props.class || '').includes('z-[70]'))
+    const stop = vi.fn()
+    confirm.props.onKeydown({ key: 'Escape', stopPropagation: stop }); await tick()
+    expect(stop).toHaveBeenCalledOnce(); expect(onClose).not.toHaveBeenCalled()
+    expect(view.text()).toContain(t('accountMembers'))
+    expect(view.find('div').some(el => String(el.props.class || '').includes('z-[70]'))).toBe(false)
+    view.unmount()
+    const cancel = vi.fn()
+    const busyView = mount(withRender(ConfirmDialog, confirmSource), { open: true, title: 'Delete', message: 'Sure?', busy: true, t, onCancel: cancel })
+    const close = busyView.find('button').find(el => el.props['aria-label'] === t('close'))
+    expect(close.props.disabled).toBe(true)
+    busyView.find('div')[0].props.onKeydown({ key: 'Escape', stopPropagation() {} })
+    expect(cancel).not.toHaveBeenCalled()
+    busyView.unmount()
   })
   it('offers confirmed leave only to non-owners', async () => {
     const leave = vi.fn(), view = mount(components[2], { open: true, tripId: 't', name: 'Trip', role: 'viewer', user: { uid: 'v' }, people: [], t, onLeave: leave })

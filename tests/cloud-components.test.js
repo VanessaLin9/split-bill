@@ -55,6 +55,7 @@ describe('optional auth and migration UI', () => {
     await nextTick()
     view.find('button').forEach(button => button.props.onClick())
     expect(choices).toEqual(dialogChoices(type).map(choice => choice.value))
+    expect(view.find('button').some(button => button.props['aria-label'] === t('en')('close'))).toBe(false)
     view.unmount()
   })
   it('translates all dialog and status text in both languages', async () => {

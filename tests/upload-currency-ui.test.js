@@ -31,6 +31,7 @@ describe('upload currency UI', () => {
     await nextTick()
     expect(view.text()).toContain('1 筆台幣、3 筆韓元、2 筆未標示幣別')
     expect(view.text(selectTrigger(view))).toContain('韓元 (KRW)')
+    expect(view.find('button').some(b => b.props['aria-label'] === t('close'))).toBe(true)
     expect(button('uploadConfirm').props.disabled).toBe(false)
     const panel = view.find('section')[0]
     expect(panel.props.class).toContain('overflow-y-auto'); expect(panel.props.class).toContain('max-h-')

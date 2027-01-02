@@ -1,14 +1,14 @@
 <template>
-  <div class="relative z-10 border-b border-white/10 px-4 py-2 text-xs text-blue-100/80" aria-live="polite">
+  <div class="relative z-10 border-b border-line px-4 py-2 text-xs text-mute" aria-live="polite">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span>{{ t('referenceRates') }}</span>
       <span v-for="entry in rates" :key="entry.code">1 {{ entry.code }} = {{ Number(entry.rate.toPrecision(5)) }} {{ trip.baseCurrency }}</span>
       <span v-if="updatedDate">{{ t('updatedAt') }}: {{ updatedDate }}</span>
-      <button :disabled="loading || readOnly" @click="$emit('refresh')" class="underline hover:text-white disabled:opacity-50">
+      <button :disabled="loading || readOnly" @click="$emit('refresh')" class="underline hover:text-ink disabled:opacity-50">
         {{ t(loading ? 'loadingRates' : 'refreshRates') }}
       </button>
     </div>
-    <p v-if="status" class="mt-1 text-amber-200">{{ t(status) }}</p>
+    <p v-if="status" class="mt-1 text-danger">{{ t(status) }}</p>
   </div>
 </template>
 

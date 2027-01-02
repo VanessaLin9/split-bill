@@ -16,7 +16,7 @@ const expense = { id: 'one', description: 'Meal', paidBy: 'b', sharedWith: ['a']
 let view
 MenuDialog.render = withRender(MenuDialog, menuSource).render
 const field = label => [...view.find('input'), ...view.find('button')].find(el => el.props['aria-label'] === t(label))
-const button = label => view.find('button').find(el => view.text(el) === t(label))
+const button = label => view.find('button').find(el => view.text(el) === t(label) || el.props['aria-label'] === t(label))
 const submit = () => view.find('form')[0].props.onSubmit({ preventDefault() {} })
 afterEach(() => { view?.unmount(); view = null; vi.unstubAllGlobals() })
 
@@ -69,6 +69,18 @@ describe('expense editing popup', () => {
     expect(onClose).toHaveBeenCalledOnce(); expect(onSave).not.toHaveBeenCalled(); expect(JSON.stringify(expense)).toBe(before)
     view.unmount(); view = null
     expect(document.body.style.overflow).toBe('auto'); expect(opener.focus).toHaveBeenCalledOnce()
+  })
+  it('marks missing participants without treating a valid amount as an amount error', async () => {
+    view = mount(withRender(EditExpenseDialog, editSource), { expense: { ...expense, amount: 1200, currency: 'TWD', sharedWith: ['a', 'b'] }, trip, t })
+    await nextTick()
+    view.find('input').filter(el => el.props.type === 'checkbox').forEach(input => { if (input.props.checked) input.props.onChange() })
+    await nextTick()
+    expect(field('amount').props.class).not.toContain('field-error')
+    expect(field('amount').props['aria-invalid']).toBe(false)
+    expect(view.find('fieldset')[0].props.class).toContain('border-danger')
+    expect(view.text()).toContain(t('invalidExpense'))
+    field('amount').props.onInput({ target: { value: '0' } }); await nextTick()
+    expect(field('amount').props.class).toContain('field-error')
   })
   it.each(['zh', 'en'])('renders all form labels in %s', async language => {
     const translate = key => translations[language][key]

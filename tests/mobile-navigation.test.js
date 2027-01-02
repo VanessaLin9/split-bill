@@ -12,6 +12,8 @@ import selectSource from '../src/components/AppSelect.vue?raw'
 import removedSource from '../src/components/RemovedTripPage.vue?raw'
 import toastSource from '../src/components/ToastHost.vue?raw'
 import appSource from '../src/App.vue?raw'
+import desktopSource from '../src/components/DesktopLayout.vue?raw'
+import mobileSource from '../src/components/MobileLayout.vue?raw'
 import headerSource from '../src/components/MobileHeader.vue?raw'
 import authButtonSource from '../src/components/AuthButton.vue?raw'
 import tripSwitcherSource from '../src/components/TripSwitcher.vue?raw'
@@ -26,6 +28,8 @@ import ratesSource from '../src/components/OfficialRates.vue?raw'
 import mineSource from '../src/components/MyAccountPanel.vue?raw'
 import syncSource from '../src/components/SyncDialog.vue?raw'
 import joinSource from '../src/components/JoinDialog.vue?raw'
+import ticketSource from '../src/components/Ticket.vue?raw'
+import circleSource from '../src/components/MemberCircle.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
 vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
@@ -46,7 +50,7 @@ afterEach(() => { view?.unmount(); source?.endCloudSession(); view = source = nu
 const buttons = () => view.find('button')
 const navButtons = () => view.find('button', view.find('nav')[0])
 function click(text) {
-  const button = buttons().find(button => view.text(button).trim() === text)
+  const button = buttons().find(button => view.text(button).trim() === text || button.props['aria-label'] === text)
   expect(button, text).toBeTruthy(); button.props.onClick()
 }
 const byLabel = label => buttons().find(button => button.props['aria-label'] === label)
@@ -73,6 +77,8 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
   for (const [path, raw] of [
     ['AuthButton', authButtonSource], ['TripSwitcher', tripSwitcherSource], ['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['AccessScreen', accessSource], ['AccessBanner', bannerSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['ClearDataDialog', clearDataSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
+    ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource],
+    ['Ticket', ticketSource], ['MemberCircle', circleSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
     component.render = withRender(component, raw).render
@@ -201,7 +207,9 @@ describe('mobile shell and navigation', () => {
     click('明細'); await tick(); expect(view.text()).toContain('Lunch'); expect(view.text()).toContain('NT$150')
     expect(view.find('nav')[0].parent).toBe(view.find('main')[0].parent)
     window.visualViewport.height = 350; window.visualViewport.dispatchEvent(new Event('resize')); await tick()
-    expect(view.find('nav')[0].parent.props.style.height).toBe('350px')
+    const shell = view.find('div').find(el => String(el.props.class || '').includes('mobile-app'))
+    expect(shell.props.style.height).toBe('350px')
+    expect(view.find('nav')[0].parent.props.style?.height).toBeUndefined()
   })
   it('edits from 明細 at 375×667, keeps Save outside the scroll area, and preserves the converted total', async () => {
     await setup({ configured: false, signedIn: false, cloud: false, width: 375, height: 667 })
@@ -325,6 +333,11 @@ describe('mobile trip and account menus', () => {
     expect(buttons().some(button => view.text(button) === t('shareTrip'))).toBe(role !== 'viewer')
     expect(buttons().some(button => view.text(button) === t('clearAllData'))).toBe(role === 'owner')
     expect(buttons().some(button => view.text(button) === t('deleteTrip'))).toBe(role === 'owner')
+    if (role === 'owner') {
+      for (const label of [t('clearAllData'), t('deleteTrip')]) {
+        expect(buttons().find(button => view.text(button) === label).props.class).toContain('is-danger')
+      }
+    }
     expect(buttons().some(button => view.text(button) === t('leaveTrip'))).toBe(role !== 'owner')
     for (const key of ['accountMembers', 'newTrip', 'uploadLocal']) expect(view.text()).toContain(t(key))
   })
@@ -353,6 +366,9 @@ it('renders the soft banner, then the denied access screen, and permits local us
   const s = await setup()
   s.accessNext(null, {}); await tick()
   expect(view.find('nav')).toHaveLength(1); expect(view.text()).toContain(t('accessSoon'))
+  const shell = view.find('div').find(el => String(el.props.class || '').includes('mobile-app'))
+  expect(shell.props.style.height).toBe('844px')
+  expect(view.find('aside').some(el => view.text(el).includes(t('accessSoon')))).toBe(true)
   s.accessNext({ status: 'pending' }, {}); await tick()
   expect(view.find('nav')).toHaveLength(1); expect(view.text()).toContain(t('accessPending'))
   s.access.markDenied({ code: 'permission-denied' }); await tick()

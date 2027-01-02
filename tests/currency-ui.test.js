@@ -29,7 +29,7 @@ describe('simplified currency UI', () => {
   it('offers every supported currency through the reusable dropdown', async () => {
     const view = mount(withRender(AddExpensePanel, addSource), { members: [], amount: '', paidBy: '', description: '', sharedWith: [], currency: 'TWD', trip, t: t('zh') })
     selectTrigger(view, translations.zh.currency).props.onClick(); await nextTick()
-    expect(view.find('li').filter(option => option.props.role === 'option').map(option => view.text(option).replace('✓', ''))).toEqual(SUPPORTED_CURRENCIES)
+    expect(view.find('li').filter(option => option.props.role === 'option').map(option => option.props['data-label'])).toEqual(SUPPORTED_CURRENCIES)
     view.unmount()
   })
   it.each(['zh', 'en'])('shows only the entered amount as primary, with an approximate TWD line in %s', async language => {
@@ -39,7 +39,7 @@ describe('simplified currency UI', () => {
     expect(header).not.toContain('NT$')
     // Uses the saved snapshot (1163), not the refreshed rate (1250).
     const approximate = t(language)('approximateAmount').replace('{amount}', formatMoney(1163, 'TWD'))
-    expect(html).toContain(`<p class="text-xs text-blue-200 mb-2">${approximate}</p>`)
+    expect(html).toContain(`<p class="text-xs text-mute mb-2">${approximate}</p>`)
     expect(html).not.toContain(formatMoney(1250, 'TWD'))
     expect(html).not.toContain('1 KRW =')
     expect(html).toContain(`A → A: ${formatMoney(25000, 'KRW')}`)

@@ -1,17 +1,25 @@
 <template>
-  <div v-if="open" class="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4" @keydown.esc="$emit('cancel')">
-    <section role="dialog" aria-modal="true" :aria-label="title" class="w-full max-w-md rounded-2xl bg-slate-900 border border-white/20 p-6 text-white shadow-xl">
-      <h2 class="text-lg font-semibold mb-3">{{ title }}</h2>
-      <p class="mb-5 break-words">{{ message }}</p>
-      <p v-if="error" role="alert" class="mb-4 text-amber-200">{{ t('accessWriteError') }}</p>
+  <!-- Esc 不可傳到外層彈窗；處理中忽略關閉，避免刪除已送出卻看起來取消成功（PR #22）。 -->
+  <div v-if="open" class="dialog-overlay z-[70]" @keydown.esc.stop="cancel">
+    <section role="dialog" aria-modal="true" :aria-label="title" class="dialog-panel max-w-md p-6">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <h2 class="text-lg font-semibold text-ink">{{ title }}</h2>
+        <button type="button" class="dialog-close" :disabled="busy" :aria-label="t('close')" @click="cancel">
+          <span aria-hidden="true">×</span>
+          <span class="sr-only">{{ t('close') }}</span>
+        </button>
+      </div>
+      <p class="mb-5 break-words text-ink">{{ message }}</p>
+      <p v-if="error" role="alert" class="mb-4 text-danger">{{ t('accessWriteError') }}</p>
       <div class="flex justify-end gap-4">
-        <button :disabled="busy" @click="$emit('cancel')">{{ t('cancel') }}</button>
-        <button :disabled="busy" class="rounded-lg bg-red-700 px-4 py-2" @click="$emit('confirm')">{{ t('confirm') }}</button>
+        <button class="btn btn-text" :disabled="busy" @click="cancel">{{ t('cancel') }}</button>
+        <button class="btn btn-danger" :disabled="busy" @click="$emit('confirm')">{{ t('confirm') }}</button>
       </div>
     </section>
   </div>
 </template>
 <script setup>
-defineProps({ open: Boolean, title: String, message: String, busy: Boolean, error: String, t: Function })
-defineEmits(['confirm', 'cancel'])
+const props = defineProps({ open: Boolean, title: String, message: String, busy: Boolean, error: String, t: Function })
+const emit = defineEmits(['confirm', 'cancel'])
+function cancel() { if (!props.busy) emit('cancel') }
 </script>

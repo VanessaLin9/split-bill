@@ -25,7 +25,7 @@ describe('member icon and claim controls', () => {
     const button = view.find('button').find(button => view.text(button) === translations[language].claimMember)
     expect(button).toBeTruthy()
     expect(button.props.class).toContain('min-h-11')
-    expect(button.props.class).toContain('bg-blue-600')
+    expect(button.props.class).toContain('btn-primary')
     button.props.onClick()
     expect(onClaim).toHaveBeenCalledOnce()
     expect(onClaim).toHaveBeenCalledWith('a')

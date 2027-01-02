@@ -32,6 +32,8 @@ describe('AppSelect', () => {
     trigger.props.onClick(); await nextTick()
     const list = view.find('ul')[0]
     expect(list.parent.type).toBe('body'); expect(list.props.role).toBe('listbox')
+    expect(view.find('span', choices()[1]).some(el => String(el.props.class || '').includes('truncate'))).toBe(false)
+    expect(view.find('span', choices()[1]).some(el => String(el.props.class || '').includes('break-words'))).toBe(true)
     expect(list.props.id).toBe(trigger.props['aria-controls']); expect(trigger.props['aria-expanded']).toBe(true)
     expect(choices()[1].props['aria-selected']).toBe(true); expect(choices()[2].props['aria-selected']).toBe(false)
     expect(view.text(choices()[1])).toContain('✓'); expect(active()).toBe(choices()[1])
@@ -81,7 +83,7 @@ describe('AppSelect', () => {
     setup(); trigger.props.onClick(); await nextTick()
     let style = view.find('ul')[0].props.style
     expect(style.top).toBe('88px'); expect(parseFloat(style.maxHeight)).toBeLessThanOrEqual(280)
-    expect(view.find('ul')[0].props.class).toContain('z-[100]'); expect(trigger.props.class).toContain('min-h-11')
+    expect(view.find('ul')[0].props.class).toContain('z-[100]'); expect(trigger.props.class).toContain('min-h-12')
     trigger.getBoundingClientRect = () => ({ top: 600, bottom: 644, left: 340, width: 200 })
     window.dispatchEvent(new Event('resize')); await nextTick()
     style = view.find('ul')[0].props.style

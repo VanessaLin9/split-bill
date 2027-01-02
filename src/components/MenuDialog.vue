@@ -1,9 +1,12 @@
 <template>
-  <div :style="viewportStyle" class="fixed inset-0 z-40 bg-black/70 flex items-end sm:items-center justify-center p-3" @click.self="$emit('close')" @keydown.esc.stop="$emit('close')">
-    <section ref="panel" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" class="menu-panel w-full max-w-lg rounded-2xl border border-white/20 bg-slate-900 p-4 text-white shadow-xl" :class="contained ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'" @keydown.tab="trapFocus">
-      <div class="flex items-center justify-between gap-3 mb-3 shrink-0">
-        <h2 class="text-lg font-semibold">{{ title }}</h2>
-        <button class="min-h-11 min-w-11 rounded-lg border border-white/20 px-3" @click="$emit('close')">{{ t('close') }}</button>
+  <div :style="viewportStyle" class="dialog-overlay z-40" @click.self="$emit('close')" @keydown.esc.stop="$emit('close')">
+    <section ref="panel" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" class="menu-panel dialog-panel" :class="contained ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'" @keydown.tab="trapFocus">
+      <div class="mb-3 flex shrink-0 items-center justify-between gap-3">
+        <h2 class="text-lg font-semibold text-ink">{{ title }}</h2>
+        <button type="button" class="dialog-close" :aria-label="t('close')" @click="$emit('close')">
+          <span aria-hidden="true">×</span>
+          <span class="sr-only">{{ t('close') }}</span>
+        </button>
       </div>
       <slot />
     </section>
