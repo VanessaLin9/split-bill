@@ -13,6 +13,8 @@ import mobileSource from '../src/components/MobileLayout.vue?raw'
 import panelSource from '../src/components/MyAccountPanel.vue?raw'
 import ticketSource from '../src/components/Ticket.vue?raw'
 import circleSource from '../src/components/MemberCircle.vue?raw'
+import ledgerSource from '../src/components/DesktopLedger.vue?raw'
+import menuSource from '../src/components/MenuDialog.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
 vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
@@ -56,7 +58,7 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
     banner: ref(''), join: ref(null), quotaCount: ref(0), trips: ref([]), status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(), useLocal: vi.fn(() => { session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   const Panel = (await import('../src/components/MyAccountPanel.vue')).default
   Panel.render = withRender(Panel, panelSource).render
-  for (const [name, raw] of [['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource], ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource], ['Ticket', ticketSource], ['MemberCircle', circleSource]]) {
+  for (const [name, raw] of [['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource], ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource], ['Ticket', ticketSource], ['MemberCircle', circleSource], ['DesktopLedger', ledgerSource], ['MenuDialog', menuSource]]) {
     const component = (await import(`../src/components/${name}.vue`)).default
     component.render = withRender(component, raw).render
   }
@@ -94,13 +96,11 @@ describe('conditional account view in App', () => {
     expect(view.text()).toContain('目前無法認領分帳成員')
     expect(view.text()).not.toContain('前往成員頁認領')
   })
-  it('scrolls the desktop hint to the members panel for an unclaimed viewer', async () => {
-    const scrollIntoView = vi.fn(), getElementById = vi.fn(() => ({ scrollIntoView }))
-    vi.stubGlobal('document', { getElementById })
+  it('opens the desktop members dialog from the unclaimed account hint', async () => {
     const s = await setup({ claim: false, width: 1280 })
+    s.click('我的帳務'); await tick()
     s.click('前往成員頁認領'); await tick()
-    expect(getElementById).toHaveBeenCalledWith('desktop-members')
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' })
+    expect(view.text()).toContain('Members stub')
   })
   it.each([{ configured: false }, { loggedIn: false }, { cloud: false }])('hides the account tab for %o', async options => {
     await setup(options)
@@ -132,14 +132,12 @@ describe('conditional account view in App', () => {
     s.click('我的帳務'); await tick()
     expect(view.text(selectTrigger(view))).toContain('TWD')
   })
-  it('adds a full-width desktop account panel and keeps both currency controls in sync', async () => {
+  it('opens the desktop account dialog and keeps display currency in sync', async () => {
     await setup({ width: 1280 })
-    expect(view.text()).toContain('我的總付款'); expect(view.text()).toContain('Members stub')
-    expect(view.find('select')).toHaveLength(1)
-    expect(selectTrigger(view)).toBeTruthy()
-    const settlement = view.find('select').find(select => select.props['data-testid'] === 'settlement-currency')
-    settlement.props.onChange({ target: { value: 'USD' } }); await tick()
-    expect(view.find('select')[0].props.value).toBe('USD')
-    expect(view.text(selectTrigger(view))).toContain('USD')
+    expect(view.text()).not.toContain('我的總付款')
+    view.find('button').find(button => view.text(button) === '我的帳務').props.onClick(); await tick()
+    expect(view.text()).toContain('我的總付款')
+    await selectOption(view, '顯示幣別', 'USD'); await tick()
+    expect(view.text(selectTrigger(view, '顯示幣別'))).toContain('USD')
   })
 })

@@ -420,3 +420,132 @@ textarea:focus-visible,
   text-align: left;
   box-shadow: 0 10px 24px rgb(0 0 0 / 0.18);
 }
+
+/* 桌面帳本列內的下拉維持 AppSelect 行為，觸發鈕改成列內精簡樣式；選單仍用共用面板（PR #22 元件）。 */
+.app-select-inline {
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  padding: 0.15rem 0.2rem;
+  border-radius: 8px;
+  gap: 0.25rem;
+}
+.app-select-inline .member-circle { display: none; }
+
+.desktop-shell {
+  display: flex;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+.desktop-sidebar {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 0.9rem;
+  background: var(--muted-bg);
+  border-right: 1px solid var(--line);
+}
+.desktop-main {
+  flex: 1;
+  min-width: 0;
+  padding: 1.5rem 1.75rem 2rem;
+}
+.ledger-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.ledger-scroll { overflow-x: auto; }
+.ledger-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ledger-table th,
+.ledger-table td {
+  padding: 0.7rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  background: var(--card);
+}
+.ledger-table th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+}
+.ledger-table .col-item {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 9.5rem;
+  text-align: left;
+  background: var(--card);
+}
+.ledger-table .col-payer,
+.ledger-table .col-amount { text-align: left; white-space: nowrap; }
+.ledger-table .col-payer { max-width: 8.5rem; }
+.ledger-table .col-member { min-width: 6.4rem; text-align: center; white-space: nowrap; }
+.ledger-table .col-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  min-width: 7.2rem;
+  text-align: right;
+  background: var(--card);
+}
+.ledger-table tr.is-draft td { background: var(--muted-bg); }
+.ledger-table tr.is-draft .col-item,
+.ledger-table tr.is-draft .col-actions { background: var(--muted-bg); }
+.ledger-table tr.is-editing td { background: var(--card); box-shadow: inset 0 1px 0 var(--selected), inset 0 -1px 0 var(--selected); }
+.ledger-name {
+  display: block;
+  max-width: 7.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-pop {
+  position: absolute;
+  z-index: 30;
+  min-width: 12rem;
+  padding: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+}
+.menu-pop button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.menu-pop button.is-danger { color: var(--danger); }
+.sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.readonly-banner {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
+}

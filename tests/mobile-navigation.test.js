@@ -30,6 +30,7 @@ import syncSource from '../src/components/SyncDialog.vue?raw'
 import joinSource from '../src/components/JoinDialog.vue?raw'
 import ticketSource from '../src/components/Ticket.vue?raw'
 import circleSource from '../src/components/MemberCircle.vue?raw'
+import ledgerSource from '../src/components/DesktopLedger.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
 vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
@@ -78,7 +79,7 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
     ['AuthButton', authButtonSource], ['TripSwitcher', tripSwitcherSource], ['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['AccessScreen', accessSource], ['AccessBanner', bannerSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['EditExpenseDialog', editSource], ['MobileHeader', headerSource], ['ClearDataDialog', clearDataSource], ['MenuDialog', menuSource], ['AddExpensePanel', addSource], ['ExpensesPanel', expensesSource],
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
     ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource],
-    ['Ticket', ticketSource], ['MemberCircle', circleSource],
+    ['Ticket', ticketSource], ['MemberCircle', circleSource], ['DesktopLedger', ledgerSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
     component.render = withRender(component, raw).render
@@ -415,6 +416,7 @@ describe('clear all data permissions and execution', () => {
   it.each([390, 1280])('shows clear data only to the cloud owner at width %s', async width => {
     const s = await setup({ width })
     if (width < 1024) { byLabel(t('myTrips')).props.onClick(); await tick() }
+    else { byLabel(t('tripSettings')).props.onClick(); await tick() }
     expect(buttons().some(button => view.text(button).trim() === t('clearAllData'))).toBe(true)
     for (const role of ['editor', 'viewer', 'member']) {
       s.sync.role.value = role; await tick()
@@ -471,9 +473,9 @@ it.each([390, 1024])('shows 10/10 next to cloud creation controls at width %s an
   await tick()
   if (width < 768) { byLabel(t('myTrips')).props.onClick(); await tick() }
   expect(view.text()).toContain('10/10'); expect(view.text()).toContain('請先刪除')
-  expect(buttons().find(button => view.text(button).trim() === t('newTrip')).props.disabled).toBe(true)
+  expect(buttons().find(button => view.text(button).includes(t('newTrip'))).props.disabled).toBe(true)
   s.auth.user.value.email = 'vanessa7591@gmail.com'; s.auth.user.value.emailVerified = true
   await tick()
   expect(view.text()).not.toContain('10/10')
-  expect(buttons().find(button => view.text(button).trim() === t('newTrip')).props.disabled).toBe(false)
+  expect(buttons().find(button => view.text(button).includes(t('newTrip'))).props.disabled).toBe(false)
 })
