@@ -56,6 +56,17 @@ describe('clear data confirmation', () => {
     expect(onCancel).toHaveBeenCalledTimes(2); expect(onConfirm).not.toHaveBeenCalled()
   })
 
+  it('ignores Enter and Escape while IME is composing', async () => {
+    const { onConfirm, onCancel } = setup('Tokyo')
+    await type('Tokyo')
+    const preventDefault = vi.fn()
+    view.find('form')[0].props.onKeydown({ key: 'Enter', isComposing: true, keyCode: 229, preventDefault })
+    expect(preventDefault).toHaveBeenCalled()
+    submit(); expect(onConfirm).toHaveBeenCalledOnce()
+    view.find('div').find(div => div.props.onKeydown).props.onKeydown({ key: 'Escape', isComposing: true, keyCode: 229, stopPropagation() {} })
+    expect(onCancel).not.toHaveBeenCalled()
+  })
+
   it('focuses the dialog, traps Tab, restores focus and releases the scroll lock', async () => {
     const previous = { focus: vi.fn() }
     const document = { activeElement: previous, body: { style: { overflow: 'auto' } } }

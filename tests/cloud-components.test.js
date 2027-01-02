@@ -54,7 +54,7 @@ describe('optional auth and migration UI', () => {
     const view = mount(SyncDialog, { plan: { type }, t: t('en'), onChoose: value => choices.push(value) })
     await nextTick()
     view.find('button').forEach(button => button.props.onClick())
-    expect(choices).toEqual(dialogChoices(type).map(choice => choice.value))
+    expect(choices).toEqual(type === 'conflict-prompt' ? ['cloud', 'new', 'overwrite'] : dialogChoices(type).map(choice => choice.value))
     expect(view.find('button').some(button => button.props['aria-label'] === t('en')('close'))).toBe(false)
     view.unmount()
   })

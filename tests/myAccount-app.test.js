@@ -15,6 +15,8 @@ import ticketSource from '../src/components/Ticket.vue?raw'
 import circleSource from '../src/components/MemberCircle.vue?raw'
 import ledgerSource from '../src/components/DesktopLedger.vue?raw'
 import menuSource from '../src/components/MenuDialog.vue?raw'
+import entryCardSource from '../src/components/EntryCard.vue?raw'
+import accessSource from '../src/components/AccessScreen.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
 vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
@@ -58,7 +60,7 @@ async function setup({ configured = true, loggedIn = true, cloud = true, claim =
     banner: ref(''), join: ref(null), quotaCount: ref(0), trips: ref([]), status: ref(cloud ? 'synced' : 'home'), error: ref(''), dialog: ref(null), busy: ref(false), stop: vi.fn(), useLocal: vi.fn(() => { session.sync.activeId.value = ''; session.sync.status.value = 'local' }) }
   const Panel = (await import('../src/components/MyAccountPanel.vue')).default
   Panel.render = withRender(Panel, panelSource).render
-  for (const [name, raw] of [['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource], ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource], ['Ticket', ticketSource], ['MemberCircle', circleSource], ['DesktopLedger', ledgerSource], ['MenuDialog', menuSource]]) {
+  for (const [name, raw] of [['AppSelect', selectSource], ['RemovedTripPage', removedSource], ['ToastHost', toastSource], ['EntryPage', entrySource], ['InAppBrowserNotice', noticeSource], ['JoinDialog', invitePageSource], ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource], ['Ticket', ticketSource], ['MemberCircle', circleSource], ['DesktopLedger', ledgerSource], ['MenuDialog', menuSource], ['EntryCard', entryCardSource], ['AccessScreen', accessSource]]) {
     const component = (await import(`../src/components/${name}.vue`)).default
     component.render = withRender(component, raw).render
   }

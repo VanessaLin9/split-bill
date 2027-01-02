@@ -32,6 +32,7 @@ import ticketSource from '../src/components/Ticket.vue?raw'
 import circleSource from '../src/components/MemberCircle.vue?raw'
 import pickSource from '../src/components/MemberPickRow.vue?raw'
 import ledgerSource from '../src/components/DesktopLedger.vue?raw'
+import entryCardSource from '../src/components/EntryCard.vue?raw'
 
 const session = vi.hoisted(() => ({ auth: null, sync: null }))
 vi.mock('../src/lib/lazyCloudStore', () => ({ lazyCloudStore: {
@@ -87,6 +88,7 @@ async function setup({ configured = true, signedIn = true, cloud = true, role = 
     ['SettlementPanel', settlementSource], ['MembersPanel', membersSource], ['OfficialRates', ratesSource], ['MyAccountPanel', mineSource], ['SyncDialog', syncSource], ['JoinDialog', joinSource],
     ['DesktopLayout', desktopSource], ['MobileLayout', mobileSource],
     ['Ticket', ticketSource], ['MemberCircle', circleSource], ['MemberPickRow', pickSource], ['DesktopLedger', ledgerSource],
+    ['EntryCard', entryCardSource],
   ]) {
     const component = (await import(`../src/components/${path}.vue`)).default
     component.render = withRender(component, raw).render

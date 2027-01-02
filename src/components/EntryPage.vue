@@ -1,34 +1,43 @@
 <template>
-  <main class="relative z-10 flex flex-1 min-h-[100svh] items-center justify-center overflow-y-auto px-6 py-12 text-ink">
+  <main class="entry-page">
     <AccessScreen v-if="mode === 'access'" :status="accessStatus" :error="accessError" :busy="busy" :invite="!!join" :t="t" @apply="$emit('apply')" @retry="$emit('retry-access')" @local="$emit('local')" @sign-out="$emit('sign-out')" />
     <JoinDialog v-else-if="join && !['checking', 'loading'].includes(mode)" :join="join" :busy="busy" :error="error" :t="t" @sign-in="$emit('sign-in')" @retry="$emit('retry-join')" @close="$emit('local')" />
-    <section v-else class="w-full max-w-md space-y-6">
-      <button v-if="isAdmin" class="min-h-11 rounded-lg border border-line px-3" @click="$emit('admin')">{{ t('cloudUsers') }} <span class="rounded bg-primary px-2">{{ pendingCount }}</span></button>
-      <h1 class="text-3xl font-bold">{{ t(mode === 'home' ? 'cloudHome' : 'title') }}</h1>
+    <EntryCard v-else :title="pageTitle" :description="cardDescription" :description-role="['checking', 'loading'].includes(mode) ? 'status' : undefined" :filled="cardFilled">
       <template v-if="mode === 'login'">
-        <p class="text-mute">{{ t('loginIntro') }}</p>
         <InAppBrowserNotice :error="error" :t="t" />
         <p v-if="error" role="alert" class="text-danger">{{ t('authError') }}</p>
-        <button :disabled="busy" class="w-full min-h-12 rounded-xl bg-primary px-5 py-3 text-lg disabled:opacity-50" @click="$emit('sign-in')">{{ t('googleSignIn') }}</button>
-        <button class="min-h-11 text-sm text-mute underline" @click="$emit('local')">{{ t('tryLocal') }}</button>
+        <button :disabled="busy" class="btn btn-primary w-full" @click="$emit('sign-in')">{{ t('googleSignIn') }}</button>
+        <button class="btn btn-text w-full" @click="$emit('local')">{{ t('tryLocal') }}</button>
+        <button v-if="isAdmin" class="btn btn-secondary w-full" @click="$emit('admin')">{{ t('cloudUsers') }} <span class="pending-count">{{ pendingCount }}</span></button>
       </template>
       <template v-else-if="mode === 'home'">
+        <button v-if="isAdmin" class="btn btn-secondary w-full" @click="$emit('admin')">{{ t('cloudUsers') }} <span class="pending-count">{{ pendingCount }}</span></button>
         <p v-if="banner" role="alert">{{ t(banner) }}</p>
-        <p v-else>{{ t(error ? 'syncError' : 'cloudHomeIntro') }}</p>
-        <button v-if="error" class="min-h-11 underline" @click="$emit('retry')">{{ t('retrySync') }}</button>
-        <button :disabled="busy" class="w-full min-h-12 rounded-xl bg-primary px-5 py-3 disabled:opacity-50" @click="$emit('new')">{{ t('newTrip') }}</button>
+        <button v-if="error" class="btn btn-text w-full" @click="$emit('retry')">{{ t('retrySync') }}</button>
+        <button :disabled="busy" class="btn btn-primary w-full" @click="$emit('new')">{{ t('newTrip') }}</button>
         <p v-if="quotaMessage" role="status" class="text-danger">{{ quotaMessage }}</p>
-        <button class="min-h-11 text-sm text-mute underline" @click="$emit('local')">{{ t('switchToLocal') }}</button>
-        <button class="block min-h-11 text-sm text-mute underline" @click="$emit('sign-out')">{{ t('signOut') }}</button>
+        <button class="btn btn-text w-full" @click="$emit('local')">{{ t('switchToLocal') }}</button>
+        <button class="btn btn-text w-full" @click="$emit('sign-out')">{{ t('signOut') }}</button>
       </template>
-      <p v-else role="status" aria-live="polite">{{ t(mode === 'checking' ? 'checkingAuth' : 'cloudLoading') }}</p>
-    </section>
+      <button v-else-if="isAdmin" class="btn btn-secondary w-full" @click="$emit('admin')">{{ t('cloudUsers') }} <span class="pending-count">{{ pendingCount }}</span></button>
+    </EntryCard>
   </main>
 </template>
 <script setup>
+import { computed } from 'vue'
 import AccessScreen from './AccessScreen.vue'
 import JoinDialog from './JoinDialog.vue'
 import InAppBrowserNotice from './InAppBrowserNotice.vue'
-defineProps({ quotaMessage: String, isAdmin: Boolean, pendingCount: Number, mode: String, accessStatus: String, accessError: String, join: Object, busy: Boolean, error: String, banner: String, t: Function })
+import EntryCard from './EntryCard.vue'
+const props = defineProps({ quotaMessage: String, isAdmin: Boolean, pendingCount: Number, mode: String, accessStatus: String, accessError: String, join: Object, busy: Boolean, error: String, banner: String, t: Function })
 defineEmits(['sign-in', 'sign-out', 'local', 'retry-join', 'new', 'retry', 'apply', 'retry-access', 'admin'])
+const pageTitle = computed(() => props.t(props.mode === 'home' ? 'cloudHome' : 'title'))
+const cardFilled = computed(() => ['login', 'home'].includes(props.mode) || !!props.isAdmin)
+const cardDescription = computed(() => {
+  if (props.mode === 'login') return props.t('loginIntro')
+  if (props.mode === 'home') return props.banner ? '' : props.t(props.error ? 'syncError' : 'cloudHomeIntro')
+  if (props.mode === 'checking') return props.t('checkingAuth')
+  if (props.mode === 'loading') return props.t('cloudLoading')
+  return ''
+})
 </script>
