@@ -1,5 +1,5 @@
 <template>
-  <div class="mobile-shell" :style="viewportHeight ? { height: viewportHeight + 'px' } : undefined">
+  <div class="mobile-shell">
     <MobileHeader :quota-message="quotaMessage" :is-admin="isAdmin" :pending-count="pendingCount" :cloud-blocked="accessBlocked" @admin="$emit('admin')" @access="$emit('open-cloud')" :configured="authConfigured" :user="user" :auth-busy="authBusy"
       :name="trip.name" :active-id="activeId" :status="syncStatus" :role="role" :read-only="readOnly"
       :trips="cloudTrips" :busy="syncBusy || !!syncDialog" :language="language" :t="t"
@@ -109,7 +109,7 @@ import { tabs } from '../config/tabs'
 const props = defineProps({
   t: Function, language: String, isAdmin: Boolean, pendingCount: Number, accessBlocked: Boolean, authConfigured: Boolean,
   user: Object, authBusy: Boolean, quotaMessage: String, trip: Object, activeId: String, syncStatus: String, role: String,
-  readOnly: Boolean, cloudTrips: Array, syncBusy: Boolean, syncDialog: Object, viewportHeight: Number, activeTab: String,
+  readOnly: Boolean, cloudTrips: Array, syncBusy: Boolean, syncDialog: Object, activeTab: String,
   banner: String, authError: String, abnormalSync: Boolean, syncStatusKey: String, syncError: String, members: Array,
   newMember: String, claimBusy: Boolean, myClaimId: String, people: Array, ratesLoading: Boolean, rateStatus: String,
   newExpense: Object, expenses: Array, memberNames: Object, canViewMine: Boolean, displayCurrency: String,
@@ -126,7 +126,7 @@ function toggleParticipant(member) {
 }
 </script>
 <style scoped>
-.mobile-shell { height: 100vh; height: 100svh; height: 100dvh; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); background: var(--bg); color: var(--text); }
+.mobile-shell { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); background: var(--bg); color: var(--text); }
 .mobile-page { overscroll-behavior-y: contain; scroll-padding-block: 1rem 5rem; }
 .mobile-nav { padding-bottom: env(safe-area-inset-bottom); }
 </style>

@@ -32,6 +32,8 @@ describe('AppSelect', () => {
     trigger.props.onClick(); await nextTick()
     const list = view.find('ul')[0]
     expect(list.parent.type).toBe('body'); expect(list.props.role).toBe('listbox')
+    expect(view.find('span', choices()[1]).some(el => String(el.props.class || '').includes('truncate'))).toBe(false)
+    expect(view.find('span', choices()[1]).some(el => String(el.props.class || '').includes('break-words'))).toBe(true)
     expect(list.props.id).toBe(trigger.props['aria-controls']); expect(trigger.props['aria-expanded']).toBe(true)
     expect(choices()[1].props['aria-selected']).toBe(true); expect(choices()[2].props['aria-selected']).toBe(false)
     expect(view.text(choices()[1])).toContain('✓'); expect(active()).toBe(choices()[1])

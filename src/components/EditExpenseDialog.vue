@@ -6,16 +6,16 @@
           <input :aria-label="t('description')" :value="draft.description" @input="draft.description = $event.target.value" class="field mt-2" />
         </label>
         <label class="block text-sm text-ink">{{ t('payer') }}
-          <AppSelect :aria-label="t('payer')" v-model="draft.paidBy" :disabled="readOnly" :options="payerOptions(trip.members)" class="mt-2 w-full" />
+          <AppSelect :aria-label="t('payer')" v-model="draft.paidBy" :disabled="readOnly" :options="payerOptions(trip.members)" class="mt-2 w-full" :class="{ 'border-danger': !draft.paidBy }" :aria-invalid="!draft.paidBy" />
         </label>
         <label class="block text-sm text-ink">{{ t('currency') }}
           <AppSelect :aria-label="t('currency')" v-model="draft.currency" :disabled="readOnly" :options="currencyOptions(t)" class="mt-2 w-full" />
         </label>
         <p v-if="missingRate" role="alert" class="text-sm text-danger">{{ t('noRateForExpense') }}</p>
         <label class="block text-sm text-ink">{{ t('amount') }}
-          <input :aria-label="t('amount')" :value="draft.amount" @input="draft.amount = $event.target.value" type="number" inputmode="decimal" min="0" :step="CURRENCIES[draft.currency] === 0 ? 1 : 0.01" class="field mt-2" :class="{ 'field-error': !validExpense(draft, trip) }" />
+          <input :aria-label="t('amount')" :value="draft.amount" @input="draft.amount = $event.target.value" type="number" inputmode="decimal" min="0" :step="CURRENCIES[draft.currency] === 0 ? 1 : 0.01" class="field mt-2" :class="{ 'field-error': !validAmount(draft) }" :aria-invalid="!validAmount(draft)" />
         </label>
-        <fieldset class="space-y-2">
+        <fieldset class="space-y-2" :class="{ 'rounded-lg border border-danger p-2': !draft.sharedWith.length }">
           <legend class="text-sm mb-2 text-ink">{{ t('participants') }}</legend>
           <label v-for="member in trip.members" :key="member.id" class="flex min-h-11 items-center gap-3 rounded-lg border border-line px-3 py-2 text-ink">
             <input type="checkbox" :value="member.id" :checked="draft.sharedWith.includes(member.id)" @change="toggle(member.id)" />
@@ -39,7 +39,7 @@ import { computed, ref } from 'vue'
 import MenuDialog from './MenuDialog.vue'
 import { CURRENCIES } from '../config/currencies'
 import { getOfficialRate } from '../lib/fx'
-import { editedExpense, validExpense } from '../lib/expense'
+import { editedExpense, validAmount, validExpense } from '../lib/expense'
 import { currencyOptions, payerOptions } from '../lib/selectOptions'
 const props = defineProps({ expense: Object, trip: Object, readOnly: Boolean, t: Function })
 const emit = defineEmits(['close', 'save'])

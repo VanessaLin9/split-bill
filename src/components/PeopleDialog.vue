@@ -1,5 +1,5 @@
 <template>
-  <div v-if="open" class="dialog-overlay z-50" @keydown.esc="$emit('close')">
+  <div v-if="open" class="dialog-overlay z-50" @keydown.esc.stop="$emit('close')">
     <section role="dialog" aria-modal="true" :aria-label="t('accountMembers')" class="dialog-panel max-h-[85vh] overflow-y-auto p-6">
       <div class="mb-4 flex items-center justify-between gap-3">
         <h2 class="text-lg font-semibold text-ink">{{ t('accountMembers') }}</h2>

@@ -42,8 +42,8 @@
         <button v-if="cloud && canEdit" :disabled="busy" class="menu-action" @click="act('share')">{{ t('shareTrip') }}</button>
         <button v-if="cloud" :disabled="busy" class="menu-action" @click="act('people')">{{ t('accountMembers') }}</button>
         <button v-if="cloud && role !== 'owner'" :disabled="busy" class="menu-action" @click="act('people')">{{ t('leaveTrip') }}</button>
-        <button v-if="cloud && role === 'owner'" :disabled="busy" class="menu-action text-danger" @click="act('delete')">{{ t('deleteTrip') }}</button>
-        <button v-if="!readOnly && (!activeId || role === 'owner')" :disabled="busy" class="menu-action text-danger border-red-300/40 bg-red-950/40" @click="act('restore')">{{ t('clearAllData') }}</button>
+        <button v-if="cloud && role === 'owner'" :disabled="busy" class="menu-action is-danger" @click="act('delete')">{{ t('deleteTrip') }}</button>
+        <button v-if="!readOnly && (!activeId || role === 'owner')" :disabled="busy" class="menu-action is-danger" @click="act('restore')">{{ t('clearAllData') }}</button>
       </div>
     </template>
     <div v-else class="space-y-3">
@@ -75,4 +75,5 @@ async function act(action, value) {
 </script>
 <style scoped>
 .menu-action { min-height: 44px; border: 1px solid var(--line); border-radius: 12px; padding: .5rem .75rem; text-align: left; background: var(--muted-bg); color: var(--text); }
+.menu-action.is-danger { color: var(--danger); }
 </style>

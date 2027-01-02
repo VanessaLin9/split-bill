@@ -4,6 +4,7 @@
       <div class="ticket-title break-words">{{ title }}</div>
       <div v-if="subtitle" class="ticket-sub break-words">{{ subtitle }}</div>
     </div>
+    <div class="ticket-perf" aria-hidden="true"></div>
     <div class="ticket-amount shrink-0">{{ amount }}</div>
   </div>
 </template>

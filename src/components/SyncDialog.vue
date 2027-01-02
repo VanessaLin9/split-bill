@@ -3,7 +3,8 @@
     <section role="dialog" aria-modal="true" aria-labelledby="sync-dialog-title" tabindex="-1" ref="panel" class="dialog-panel max-h-[calc(100dvh-2rem)] overflow-y-auto max-w-md p-6" @keydown.tab="trapFocus">
       <div class="mb-3 flex items-center justify-between gap-3">
         <h2 id="sync-dialog-title" class="text-lg font-semibold text-ink">{{ t(busy ? 'cloudLoading' : currencyStep ? 'uploadCurrencyTitle' : 'migrationTitle') }}</h2>
-        <button v-if="!busy" type="button" class="dialog-close" :aria-label="t('close')" @click="cancel">
+        <!-- 詢問上傳／衝突時只能選既有選項；× 只出現在選幣別步驟（PR #22）。 -->
+        <button v-if="!busy && currencyStep" type="button" class="dialog-close" :aria-label="t('close')" @click="cancel">
           <span aria-hidden="true">×</span>
           <span class="sr-only">{{ t('close') }}</span>
         </button>

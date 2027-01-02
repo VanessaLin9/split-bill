@@ -23,7 +23,7 @@
         <span class="flex min-w-0 items-center gap-2">
           <MemberCircle v-if="option.avatar" :name="option.avatar" :selected="Object.is(option.value, modelValue)" />
           <span class="min-w-0">
-            <span class="block truncate">{{ option.label }}</span>
+            <span class="block break-words">{{ option.label }}</span>
             <span v-if="option.hint" class="app-select-hint">{{ option.hint }}</span>
           </span>
         </span>

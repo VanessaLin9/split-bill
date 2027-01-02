@@ -1,5 +1,5 @@
 <template>
-  <div :class="isDesktop ? 'min-h-screen' : ''" class="bg-page relative overflow-hidden text-ink">
+  <div :class="isDesktop ? 'min-h-screen' : 'mobile-app'" :style="!isDesktop && viewportHeight ? { height: viewportHeight + 'px' } : undefined" class="bg-page relative overflow-hidden text-ink">
     <AccessAdmin v-if="adminOpen && isAdmin" :rows="accessRows" :loading="adminLoading" :error="adminError" :busy="adminBusy" :t="t" @close="adminOpen = false" @decide="accessAdmin.decide" @retry="accessAdmin.retry" />
     <AccessBanner v-if="user && !accessBlocked && ['none', 'pending', 'error'].includes(accessStatus)" :status="accessStatus" :busy="accessBusy" :error="accessError" :t="t" @apply="access.request" @retry="access.retry" />
     <SyncDialog :quota-message="quotaMessage" :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />
@@ -29,7 +29,7 @@
     <MobileLayout v-else
       :t="t" :language="language" :is-admin="isAdmin" :pending-count="pendingCount" :access-blocked="accessBlocked" :auth-configured="auth.configured"
       :user="user" :auth-busy="authBusy" :quota-message="quotaMessage" :trip="trip" :active-id="activeId" :sync-status="syncStatus" :role="role"
-      :read-only="readOnly" :cloud-trips="cloudTrips" :sync-busy="syncBusy" :sync-dialog="syncDialog" :viewport-height="viewportHeight" :active-tab="activeTab"
+      :read-only="readOnly" :cloud-trips="cloudTrips" :sync-busy="syncBusy" :sync-dialog="syncDialog" :active-tab="activeTab"
       :banner="banner" :auth-error="authError" :abnormal-sync="abnormalSync" :sync-status-key="syncStatusKey" :sync-error="syncError" :members="members"
       :new-member="newMember" :claim-busy="claimBusy" :my-claim-id="myClaimId" :people="people" :rates-loading="ratesLoading" :rate-status="rateStatus"
       :new-expense="newExpense" :expenses="expenses" :member-names="memberNames" :can-view-mine="canViewMine" :display-currency="displayCurrency"

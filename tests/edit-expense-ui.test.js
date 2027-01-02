@@ -70,6 +70,18 @@ describe('expense editing popup', () => {
     view.unmount(); view = null
     expect(document.body.style.overflow).toBe('auto'); expect(opener.focus).toHaveBeenCalledOnce()
   })
+  it('marks missing participants without treating a valid amount as an amount error', async () => {
+    view = mount(withRender(EditExpenseDialog, editSource), { expense: { ...expense, amount: 1200, currency: 'TWD', sharedWith: ['a', 'b'] }, trip, t })
+    await nextTick()
+    view.find('input').filter(el => el.props.type === 'checkbox').forEach(input => { if (input.props.checked) input.props.onChange() })
+    await nextTick()
+    expect(field('amount').props.class).not.toContain('field-error')
+    expect(field('amount').props['aria-invalid']).toBe(false)
+    expect(view.find('fieldset')[0].props.class).toContain('border-danger')
+    expect(view.text()).toContain(t('invalidExpense'))
+    field('amount').props.onInput({ target: { value: '0' } }); await nextTick()
+    expect(field('amount').props.class).toContain('field-error')
+  })
   it.each(['zh', 'en'])('renders all form labels in %s', async language => {
     const translate = key => translations[language][key]
     const html = await renderToString(createSSRApp(EditExpenseDialog, { expense, trip, t: translate }))
