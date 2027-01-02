@@ -1,3 +1,4 @@
+/* 日夜色票只定義在這裡，跟著 prefers-color-scheme 切換；這次不加手動切換（PR #22）。後續畫面只使用這些變數，不要再寫死色碼。 */
 :root {
   color-scheme: light dark;
   --bg: #dfeaf1;

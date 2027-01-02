@@ -1,4 +1,5 @@
 <template>
+  <!-- 提示條要讓螢幕閱讀器立刻唸出，所以用 alert / assertive，不用較慢的 status（PR #22）。 -->
   <div class="toast-host" role="alert" aria-live="assertive" aria-atomic="true">
     <button v-for="toast in toasts" :key="toast.id" type="button" class="toast-item" @click="$emit('dismiss', toast.id)">
       <span class="break-words min-w-0">{{ message(toast) }}</span><span class="shrink-0" :aria-label="t('close')">×</span>

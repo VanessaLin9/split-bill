@@ -157,6 +157,7 @@ async function unclaimMember(uid) {
 const handleRemoveMember = async (member) => {
   if (readOnly.value) return
   if (expenses.value.some(expense => expense.paidBy === member.id || expense.sharedWith.includes(member.id))) {
+    // 已出現在花費裡的成員不能刪；改提示條，不再 alert()（PR #22）。
     toast.show('memberInUse', { name: member.name }); return
   }
   const id = trip.value.id, cloudId = activeId.value, uid = user.value?.uid
@@ -167,6 +168,7 @@ const handleRemoveMember = async (member) => {
   if (!removeMember(member.id)) toast.show('memberInUse', { name: member.name })
 }
 
+// 記帳草稿留在 App.vue，桌面與手機 layout 共用同一份；拉過 1024px 再回來時輸入不能消失（PR #22）。
 const newExpense = ref({
   amount: '',
   paidBy: '',
@@ -183,6 +185,7 @@ watch(() => `${user.value?.uid || ''}:${activeId.value}:${trip.value.id}`, () =>
   if (user.value && activeId.value) refreshRates(false)
 })
 
+// 1024px 仍是桌面／手機分界；版面內容在 DesktopLayout / MobileLayout，狀態留在這裡（PR #22）。
 const isDesktop = ref(typeof window !== 'undefined' && window.innerWidth >= 1024)
 const activeTab = ref('add')
 const viewportHeight = ref(0)
@@ -249,6 +252,7 @@ const submitNewExpense = () => {
     currency: newExpense.value.currency,
   })
   if (!ok) {
+    // 填寫不完整改提示條，不再用 alert()；文字沿用既有中英文（PR #22）。
     toast.show(!newExpense.value.sharedWith.length ? 'pleaseSelectParticipants' :
       getOfficialRate(newExpense.value.currency, trip.value) === null ? 'noRateForExpense' : 'invalidExpense')
     return

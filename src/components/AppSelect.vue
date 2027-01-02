@@ -37,6 +37,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import MemberCircle from './MemberCircle.vue'
 defineOptions({ inheritAttrs: false })
+// 全站下拉維持自訂 listbox：鍵盤開啟／上下選擇／Esc 關閉後焦點回到觸發按鈕（PR #22）。只換外觀，不要改回原生 select。
 const props = defineProps({
   modelValue: [String, Number, Boolean], options: { type: Array, default: () => [] },
   disabled: Boolean, placeholder: { type: String, default: '' }, id: String, ariaLabel: String,
