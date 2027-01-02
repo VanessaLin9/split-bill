@@ -6,6 +6,7 @@
         {{ t(allOn ? 'clearAllParticipants' : 'selectAllParticipants') }}
       </button>
     </div>
+    <p v-if="!readOnly && rate === null" role="alert" class="mb-3 text-sm text-danger">{{ t('noRateForExpense') }}</p>
     <div class="ledger-card">
       <div class="ledger-scroll">
         <table class="ledger-table">
@@ -25,7 +26,7 @@
               <td class="col-item">
                 <input :aria-label="t('description')" :value="newExpense.description" :placeholder="t('addExpensePlaceholder')"
                   class="field" :class="{ 'field-error': invalid && !newExpense.description }"
-                  @input="$emit('update:description', $event.target.value)" @keydown.enter.prevent="$emit('submit')" />
+                  @input="$emit('update:description', $event.target.value)" @keydown.enter="onDraftEnter" />
               </td>
               <td class="col-payer">
                 <AppSelect class="app-select-inline" :aria-label="t('payer')" :model-value="payerId"
@@ -38,7 +39,7 @@
                   <input :aria-label="t('amount')" :value="newExpense.amount" inputmode="decimal" type="number"
                     :step="CURRENCIES[newExpense.currency] === 0 ? 1 : 0.01" min="0" placeholder="0"
                     class="field w-20 text-right font-semibold" :class="{ 'field-error': invalid && !validAmount(newExpense) }"
-                    @input="$emit('update:amount', $event.target.value)" @keydown.enter.prevent="$emit('submit')" />
+                    @input="$emit('update:amount', $event.target.value)" @keydown.enter="onDraftEnter" />
                 </div>
               </td>
               <td v-for="member in members" :key="member.id" class="col-member">
@@ -58,11 +59,12 @@
                 <p class="mt-1 text-sm text-mute">{{ t('emptyLedgerHint') }}</p>
               </td>
             </tr>
-            <tr v-for="expense in expenses" :key="expense.id" :class="{ 'is-editing': editingId === expense.id }">
+            <tr v-for="expense in expenses" :key="expense.id" :class="{ 'is-editing': editingId === expense.id }"
+              @keydown="editingId === expense.id && onEditRowKey($event)">
               <template v-if="editingId === expense.id">
                 <td class="col-item">
                   <input :aria-label="t('description')" :value="draft.description" class="field"
-                    @input="draft.description = $event.target.value" @keydown.enter.prevent="saveEdit" @keydown.esc.prevent="cancelEdit" />
+                    @input="draft.description = $event.target.value" @keydown.enter="onEditEnter" />
                 </td>
                 <td class="col-payer">
                   <AppSelect class="app-select-inline" :aria-label="t('payer')" v-model="draft.paidBy" :options="payerOptions(members)" />
@@ -73,12 +75,12 @@
                     <input :aria-label="t('amount')" :value="draft.amount" inputmode="decimal" type="number"
                       :step="CURRENCIES[draft.currency] === 0 ? 1 : 0.01" min="0"
                       class="field w-20 text-right font-semibold" :class="{ 'field-error': !validAmount(draft) }"
-                      @input="draft.amount = $event.target.value" @keydown.enter.prevent="saveEdit" @keydown.esc.prevent="cancelEdit" />
+                      @input="draft.amount = $event.target.value" @keydown.enter="onEditEnter" />
                   </div>
                 </td>
                 <td v-for="member in members" :key="member.id" class="col-member">
                   <button type="button" class="inline-flex" :aria-pressed="draft.sharedWith.includes(member.id)"
-                    :aria-label="member.name" :title="member.name" @click="toggleDraft(member.id)">
+                    :aria-label="member.name" :title="member.name" @click="toggleDraft(member.id)" @keydown.esc="onEditEsc">
                     <MemberCircle :name="member.name" :selected="draft.sharedWith.includes(member.id)"
                       :amount="editPreview[member.id] != null ? formatShare(editPreview[member.id], draft.currency) : ''" />
                   </button>
@@ -107,10 +109,13 @@
                     <button type="button" class="btn btn-text min-w-11 px-2" :aria-label="t('moreActions')"
                       :aria-expanded="menuId === expense.id" :ref="el => setMenuButton(expense.id, el)"
                       @click="toggleMenu(expense.id)" @keydown.esc="closeMenu(expense.id)">⋯</button>
-                    <div v-if="menuId === expense.id" class="menu-pop right-0 top-full" role="menu" @keydown.esc.stop="closeMenu(expense.id)">
-                      <button type="button" role="menuitem" @click="startEdit(expense)">{{ t('editExpense') }}</button>
-                      <button type="button" role="menuitem" class="is-danger" @click="remove(expense.id)">{{ t('removeExpense') }}</button>
-                    </div>
+                    <Teleport to="body">
+                      <div v-if="menuId === expense.id" :ref="el => { if (el) menuPanel = el }" class="menu-pop menu-pop-fixed" :style="menuStyle"
+                        role="menu" @keydown.esc.stop="closeMenu(expense.id)">
+                        <button type="button" role="menuitem" @click="startEdit(expense)">{{ t('editExpense') }}</button>
+                        <button type="button" role="menuitem" class="is-danger" @click="remove(expense.id)">{{ t('removeExpense') }}</button>
+                      </div>
+                    </Teleport>
                   </div>
                 </td>
               </template>
@@ -163,7 +168,9 @@ const props = defineProps({
   memberNames: Object, displayCurrency: String, expenseBreakdown: Object, invalid: Boolean, saveExpense: Function,
 })
 const emit = defineEmits(['update:amount', 'update:paidBy', 'update:description', 'update:currency', 'toggle-participant', 'toggle-all', 'submit', 'remove-expense'])
-const editingId = ref(''), menuId = ref(''), menuButtons = {}, draft = reactive({ description: '', paidBy: '', sharedWith: [], currency: 'TWD', amount: '' })
+const editingId = ref(''), menuId = ref(''), menuButtons = {}, menuStyle = ref({})
+let menuPanel = null
+const draft = reactive({ description: '', paidBy: '', sharedWith: [], currency: 'TWD', amount: '' })
 const payerId = computed(() => props.newExpense.paidBy || props.members[0]?.id || '')
 const rate = computed(() => getOfficialRate(props.newExpense.currency, props.trip))
 const preview = computed(() => previewShares(props.newExpense.amount, props.newExpense.currency, props.newExpense.sharedWith))
@@ -178,10 +185,48 @@ watch(() => props.expenses.map(expense => expense.id).join(','), () => {
   if (editingId.value && !props.expenses.some(expense => expense.id === editingId.value)) cancelEdit(false)
 })
 watch(() => props.readOnly, value => { if (value) { cancelEdit(false); menuId.value = '' } })
+watch(menuId, id => { if (id) nextTick(positionMenu) })
 
+function isComposingKey(event) { return !!(event?.isComposing || event?.keyCode === 229) }
+function onDraftEnter(event) {
+  // 注音選字的 Enter 還在組字，不能當成送出（PR #23）。
+  if (isComposingKey(event)) return
+  event.preventDefault()
+  emit('submit')
+}
+function onEditEnter(event) {
+  if (isComposingKey(event)) return
+  event.preventDefault()
+  saveEdit()
+}
+function onEditEsc(event) {
+  if (isComposingKey(event)) return
+  event.preventDefault()
+  cancelEdit()
+}
+function onEditRowKey(event) {
+  if (event.key !== 'Escape') return
+  onEditEsc(event)
+}
 function setMenuButton(id, el) { if (el) menuButtons[id] = el }
 function toggleMenu(id) { menuId.value = menuId.value === id ? '' : id }
 function closeMenu(id) { menuId.value = ''; nextTick(() => menuButtons[id]?.focus?.()) }
+function positionMenu() {
+  const rect = menuButtons[menuId.value]?.getBoundingClientRect?.()
+  if (!rect) return
+  const viewport = window.visualViewport
+  const top = viewport?.offsetTop || 0, left = viewport?.offsetLeft || 0
+  const height = viewport?.height || window.innerHeight, width = viewport?.width || window.innerWidth
+  const panel = menuPanel
+  const menuWidth = panel?.offsetWidth || 192, menuHeight = panel?.offsetHeight || 96
+  const below = Math.max(0, top + height - rect.bottom - 12), above = Math.max(0, rect.top - top - 12)
+  const up = below < menuHeight && above > below
+  menuStyle.value = {
+    left: `${Math.max(left + 12, Math.min(rect.right - menuWidth, left + width - menuWidth - 12))}px`,
+    top: up ? undefined : `${rect.bottom + 4}px`,
+    bottom: up ? `${window.innerHeight - rect.top + 4}px` : undefined,
+  }
+}
 function shareLabel(expense, memberId) {
   const share = memberShare(expense, memberId)
   return share === null ? props.t('noShare') : formatShare(share, expense.currency)
@@ -228,7 +273,19 @@ function outside(event) {
   if (!menuId.value) return
   if (!event.target?.closest?.('.menu-pop') && !event.target?.closest?.('[aria-label="' + props.t('moreActions') + '"]')) menuId.value = ''
 }
-onMounted(() => globalThis.document?.addEventListener?.('pointerdown', outside))
-onUnmounted(() => globalThis.document?.removeEventListener?.('pointerdown', outside))
+onMounted(() => {
+  globalThis.document?.addEventListener?.('pointerdown', outside)
+  globalThis.window?.addEventListener?.('resize', positionMenu)
+  globalThis.window?.addEventListener?.('scroll', positionMenu, true)
+  globalThis.window?.visualViewport?.addEventListener('resize', positionMenu)
+  globalThis.window?.visualViewport?.addEventListener('scroll', positionMenu)
+})
+onUnmounted(() => {
+  globalThis.document?.removeEventListener?.('pointerdown', outside)
+  globalThis.window?.removeEventListener?.('resize', positionMenu)
+  globalThis.window?.removeEventListener?.('scroll', positionMenu, true)
+  globalThis.window?.visualViewport?.removeEventListener('resize', positionMenu)
+  globalThis.window?.visualViewport?.removeEventListener('scroll', positionMenu)
+})
 defineExpose({ finishEdit, editingId })
 </script>

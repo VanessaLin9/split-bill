@@ -1,5 +1,5 @@
 <template>
-  <div :class="isDesktop ? 'min-h-screen' : 'mobile-app'" :style="!isDesktop && viewportHeight ? { height: viewportHeight + 'px' } : undefined" class="bg-page relative overflow-hidden text-ink">
+  <div :class="isDesktop ? 'desktop-app' : 'mobile-app'" :style="!isDesktop && viewportHeight ? { height: viewportHeight + 'px' } : undefined" class="bg-page relative overflow-hidden text-ink">
     <AccessAdmin v-if="adminOpen && isAdmin" :rows="accessRows" :loading="adminLoading" :error="adminError" :busy="adminBusy" :t="t" @close="adminOpen = false" @decide="accessAdmin.decide" @retry="accessAdmin.retry" />
     <AccessBanner v-if="user && !accessBlocked && ['none', 'pending', 'error'].includes(accessStatus)" :status="accessStatus" :busy="accessBusy" :error="accessError" :t="t" @apply="access.request" @retry="access.retry" />
     <SyncDialog :quota-message="quotaMessage" :plan="syncDialog" :busy="false" :t="t" @choose="sync.choose" />

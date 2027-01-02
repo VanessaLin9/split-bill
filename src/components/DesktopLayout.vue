@@ -10,27 +10,27 @@
           :title="item.name" @click="item.id !== currentTripId && $emit('select', item.id)">
           <span class="truncate">{{ item.name }}</span>
         </button>
-        <button type="button" class="btn btn-text mt-2 w-full justify-start px-3" :disabled="syncBusy || !!quotaMessage" @click="$emit('new')">+ {{ t('newTrip') }}</button>
+        <button v-if="cloudUser" type="button" class="btn btn-text mt-2 w-full justify-start px-3" :disabled="syncBusy || !!quotaMessage" @click="$emit('new')">+ {{ t('newTrip') }}</button>
       </nav>
       <div class="mt-4 space-y-1 border-t border-line pt-3">
         <button v-if="canViewMine" type="button" class="btn btn-text w-full justify-start px-3" @click="mineOpen = true">{{ t('tabMine') }}</button>
         <button type="button" class="btn btn-text w-full justify-start px-3" @click="$emit('language')">{{ language === 'zh' ? 'English' : '中文' }}</button>
-        <button type="button" class="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left" :aria-label="t('accountMenu')" @click="accountOpen = !accountOpen">
+        <button ref="accountButton" type="button" class="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left" :aria-label="t('accountMenu')" :aria-expanded="accountOpen" @click="accountOpen = !accountOpen">
           <MemberCircle :name="accountName" />
           <span class="truncate">{{ accountName }}</span>
         </button>
-        <div v-if="accountOpen" class="menu-pop relative mt-1">
-          <button v-if="authConfigured && !user" type="button" @click="$emit('show-login')">{{ t('signIn') }}</button>
-          <button v-if="user" type="button" @click="$emit('sign-out')">{{ t('signOut') }}</button>
-          <button v-if="accessBlocked" type="button" @click="$emit('open-cloud')">{{ t('accessTitle') }}</button>
-          <button v-if="isAdmin" type="button" @click="$emit('admin')">{{ t('cloudUsers') }} {{ pendingCount }}</button>
+        <div v-if="accountOpen" class="menu-pop relative mt-1" @keydown.esc.stop="closeMenus(true)">
+          <button v-if="authConfigured && !user" type="button" @click="$emit('show-login'); closeMenus(true)">{{ t('signIn') }}</button>
+          <button v-if="user" type="button" @click="$emit('sign-out'); closeMenus(true)">{{ t('signOut') }}</button>
+          <button v-if="accessBlocked" type="button" @click="$emit('open-cloud'); closeMenus(true)">{{ t('accessTitle') }}</button>
+          <button v-if="isAdmin" type="button" @click="$emit('admin'); closeMenus(true)">{{ t('cloudUsers') }} {{ pendingCount }}</button>
         </div>
       </div>
     </aside>
     <div class="desktop-main">
       <header class="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
-          <button v-if="!sidebarOpen" type="button" class="flex max-w-full items-center gap-2 text-left" :aria-label="t('tripMenu')" @click="tripMenuOpen = !tripMenuOpen">
+          <button v-if="!sidebarOpen" ref="tripMenuButton" type="button" class="flex max-w-full items-center gap-2 text-left" :aria-label="t('tripMenu')" :aria-expanded="tripMenuOpen" @click="tripMenuOpen = !tripMenuOpen">
             <h1 class="truncate text-3xl font-bold text-ink">{{ trip.name || t('untitled') }}</h1>
             <span aria-hidden="true">⌄</span>
           </button>
@@ -40,15 +40,16 @@
             · {{ t(statusKeys[syncStatus] || 'syncLocal') }}
             <span v-if="role"> · {{ t(role) }}</span>
           </p>
-          <button v-if="!sidebarOpen" type="button" class="btn btn-text mt-1 px-0" :disabled="syncBusy || !!quotaMessage" @click="$emit('new')">+ {{ t('newTrip') }}</button>
-          <div v-if="!sidebarOpen && tripMenuOpen" class="menu-pop relative mt-2">
+          <button v-if="!sidebarOpen && cloudUser" type="button" class="btn btn-text mt-1 px-0" :disabled="syncBusy || !!quotaMessage" @click="$emit('new')">+ {{ t('newTrip') }}</button>
+          <div v-if="!sidebarOpen && tripMenuOpen" class="menu-pop relative mt-2" @keydown.esc.stop="closeMenus(true)">
             <button v-for="item in tripItems" :key="item.id" type="button" @click="pickTrip(item.id)">{{ item.name }}</button>
-            <button type="button" :disabled="syncBusy || !!quotaMessage" @click="$emit('new'); tripMenuOpen = false">+ {{ t('newTrip') }}</button>
-            <button v-if="canViewMine" type="button" @click="mineOpen = true; tripMenuOpen = false">{{ t('tabMine') }}</button>
-            <button type="button" @click="$emit('language'); tripMenuOpen = false">{{ language === 'zh' ? 'English' : '中文' }}</button>
-            <button v-if="authConfigured && !user" type="button" @click="$emit('show-login'); tripMenuOpen = false">{{ t('signIn') }}</button>
-            <button v-if="user" type="button" @click="$emit('sign-out'); tripMenuOpen = false">{{ t('signOut') }}</button>
-            <button v-if="isAdmin" type="button" @click="$emit('admin'); tripMenuOpen = false">{{ t('cloudUsers') }} {{ pendingCount }}</button>
+            <button v-if="cloudUser" type="button" :disabled="syncBusy || !!quotaMessage" @click="$emit('new'); closeMenus(true)">+ {{ t('newTrip') }}</button>
+            <button v-if="canViewMine" type="button" @click="mineOpen = true; closeMenus(true)">{{ t('tabMine') }}</button>
+            <button type="button" @click="$emit('language'); closeMenus(true)">{{ language === 'zh' ? 'English' : '中文' }}</button>
+            <button v-if="authConfigured && !user" type="button" @click="$emit('show-login'); closeMenus(true)">{{ t('signIn') }}</button>
+            <button v-if="user" type="button" @click="$emit('sign-out'); closeMenus(true)">{{ t('signOut') }}</button>
+            <button v-if="accessBlocked" type="button" @click="$emit('open-cloud'); closeMenus(true)">{{ t('accessTitle') }}</button>
+            <button v-if="isAdmin" type="button" @click="$emit('admin'); closeMenus(true)">{{ t('cloudUsers') }} {{ pendingCount }}</button>
           </div>
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2">
@@ -61,11 +62,11 @@
           <button type="button" class="btn btn-secondary" @click="membersOpen = true">{{ t('manageMembers') }}</button>
           <button v-if="activeId && (role === 'owner' || role === 'editor')" type="button" class="btn btn-primary" :disabled="syncBusy" @click="$emit('share')">{{ t('shareTrip') }}</button>
           <div class="relative">
-            <button type="button" class="btn btn-secondary min-w-11 px-3" :aria-label="t('tripSettings')" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">⋯</button>
-            <div v-if="settingsOpen" class="menu-pop right-0 top-full mt-1" role="menu">
+            <button ref="settingsButton" type="button" class="btn btn-secondary min-w-11 px-3" :aria-label="t('tripSettings')" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">⋯</button>
+            <div v-if="settingsOpen" class="menu-pop right-0 top-full mt-1" role="menu" @keydown.esc.stop="closeMenus(true)">
               <button v-if="canRename" type="button" role="menuitem" @click="openRename">{{ t('renameTrip') }}</button>
               <button v-if="activeId" type="button" role="menuitem" @click="settingsOpen = false; $emit('people')">{{ t('accountMembers') }}</button>
-              <button type="button" role="menuitem" :disabled="syncBusy" @click="settingsOpen = false; $emit('upload')">{{ t('uploadLocal') }}</button>
+              <button v-if="cloudUser" type="button" role="menuitem" :disabled="syncBusy" @click="settingsOpen = false; $emit('upload')">{{ t('uploadLocal') }}</button>
               <button v-if="canClearData" type="button" role="menuitem" class="is-danger" :disabled="syncBusy" @click="settingsOpen = false; $emit('clear')">{{ t('clearAllData') }}</button>
               <button v-if="activeId && role === 'owner'" type="button" role="menuitem" class="is-danger" :disabled="syncBusy" @click="settingsOpen = false; $emit('delete')">{{ t('deleteTrip') }}</button>
             </div>
@@ -133,7 +134,7 @@
   </div>
 </template>
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppSelect from './AppSelect.vue'
 import MemberCircle from './MemberCircle.vue'
 import Ticket from './Ticket.vue'
@@ -160,6 +161,7 @@ const emit = defineEmits(['admin', 'language', 'clear', 'open-cloud', 'show-logi
 // 1024 仍是桌面；1180 以下把左側清單收進標題旁選單，新增旅程、語言、帳號仍要找得到（PR #23）。
 const sidebarOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1180 : true)
 const tripMenuOpen = ref(false), settingsOpen = ref(false), accountOpen = ref(false)
+const tripMenuButton = ref(null), settingsButton = ref(null), accountButton = ref(null)
 const membersOpen = ref(false), mineOpen = ref(false), renameOpen = ref(false), renameDraft = ref('')
 const showAllSettlements = ref(false), invalid = ref(false), ledger = ref(null)
 const statusKeys = { offline: 'offline', local: 'syncLocal', loading: 'cloudLoading', syncing: 'syncing', synced: 'synced', error: 'syncError' }
@@ -176,7 +178,33 @@ const settlements = computed(() => settlementItems(props.finalSettlements, props
 const visibleSettlements = computed(() => showAllSettlements.value ? settlements.value : settlements.value.slice(0, 3))
 
 function checkWidth() { sidebarOpen.value = window.innerWidth >= 1180 }
-function pickTrip(id) { tripMenuOpen.value = false; if (id !== currentTripId.value) emit('select', id) }
+function pickTrip(id) { closeMenus(true); if (id !== currentTripId.value) emit('select', id) }
+function closeMenus(restore = false) {
+  const trip = tripMenuOpen.value, account = accountOpen.value, settings = settingsOpen.value
+  tripMenuOpen.value = accountOpen.value = settingsOpen.value = false
+  // 關掉選單後把焦點還給原按鈕，鍵盤才不會停在已消失的項目上（PR #23）。
+  if (!restore) return
+  nextTick(() => {
+    if (trip) tripMenuButton.value?.focus?.()
+    else if (account) accountButton.value?.focus?.()
+    else if (settings) settingsButton.value?.focus?.()
+  })
+}
+function menuContains(target) {
+  return !!(target?.closest?.('.menu-pop') || tripMenuButton.value?.contains?.(target)
+    || accountButton.value?.contains?.(target) || settingsButton.value?.contains?.(target))
+}
+function onMenuPointer(event) {
+  if (!(tripMenuOpen.value || accountOpen.value || settingsOpen.value)) return
+  if (!menuContains(event.target)) closeMenus(true)
+}
+function onMenuKey(event) {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+  if (tripMenuOpen.value || accountOpen.value || settingsOpen.value) {
+    event.preventDefault()
+    closeMenus(true)
+  }
+}
 function toggleParticipant(member) {
   const idx = props.newExpense.sharedWith.indexOf(member)
   if (idx === -1) props.newExpense.sharedWith.push(member)
@@ -192,7 +220,7 @@ function submit() {
   invalid.value = true
   emit('submit')
 }
-function openRename() { settingsOpen.value = false; renameDraft.value = props.trip.name || ''; renameOpen.value = true }
+function openRename() { closeMenus(false); renameDraft.value = props.trip.name || ''; renameOpen.value = true }
 function confirmRename() { emit('rename', renameDraft.value); renameOpen.value = false }
 function openMembersFromMine() { mineOpen.value = false; membersOpen.value = true }
 watch(() => props.expenses.length, () => { invalid.value = false })
@@ -200,7 +228,15 @@ watch(() => [props.members, props.newExpense.paidBy], () => {
   if (!props.newExpense.paidBy && props.members[0]) props.newExpense.paidBy = props.members[0].id
 }, { immediate: true })
 watch(() => props.activeId, () => { membersOpen.value = mineOpen.value = renameOpen.value = settingsOpen.value = tripMenuOpen.value = false })
-onMounted(() => window.addEventListener('resize', checkWidth))
-onUnmounted(() => window.removeEventListener('resize', checkWidth))
+onMounted(() => {
+  window.addEventListener('resize', checkWidth)
+  globalThis.document?.addEventListener?.('pointerdown', onMenuPointer)
+  globalThis.document?.addEventListener?.('keydown', onMenuKey)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', checkWidth)
+  globalThis.document?.removeEventListener?.('pointerdown', onMenuPointer)
+  globalThis.document?.removeEventListener?.('keydown', onMenuKey)
+})
 defineExpose({ openMembers: () => { membersOpen.value = true } })
 </script>
